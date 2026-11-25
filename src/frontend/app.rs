@@ -57,7 +57,7 @@ impl eframe::App for App {
                flow.draw(ui);
            },
            Screen::Main(screen) => {
-               screen.update(&self.backend);
+               screen.update(&self.backend, ui.ctx());
                screen.draw(ui);
            }
        }

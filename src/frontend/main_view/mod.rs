@@ -4,12 +4,14 @@ pub mod data;
 pub mod selection;
 pub mod types;
 pub mod enums;
+pub mod upload;
 
 use crate::backend::types::{ChatId, TopicId};
 use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
 use super::task::drive;
 use super::widgets::draw_avatar_placeholder;
 
+use egui::TextureHandle;
 use selection::Selection;
 use data::AppData;
 use enums::{UiModal, BackGroundTask};
@@ -22,6 +24,7 @@ pub struct MainScreen {
     error: Option<String>,
     task: BackGroundTask,
     input: String,
+    uploaded_image: Option<TextureHandle>,
 }
 
 impl MainScreen {
@@ -33,10 +36,11 @@ impl MainScreen {
             modal: UiModal::None,
             error: None,
             task: BackGroundTask::None,
-            input: String::new() 
+            input: String::new(),
+            uploaded_image: None,
         }
     }
-    fn step(&mut self, backend: &BackEnd) -> anyhow::Result<()> {
+    fn step(&mut self, backend: &BackEnd, ctx: &egui::Context) -> anyhow::Result<()> {
         match &mut self.task {
             BackGroundTask::AddingChats(p) => {
                 if let Some(res) = drive(p, || backend.set_working_chats(self.selection.get_selected_chats())) {
@@ -58,14 +62,30 @@ impl MainScreen {
                     self.task = BackGroundTask::None;
                 }
             },
+            BackGroundTask::UploadingImage(p) => {
+                if let Some(res) = drive(p, || backend.upload_image()) {
+                    let img = res?;
+                    let gui_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width, img.height],
+                        &img.rgba
+                    );
+                    let texture = ctx.load_texture(
+                        "UploadedImg",
+                        gui_image,
+                        egui::TextureOptions::default()
+                    );
+                    self.uploaded_image = Some(texture);
+                    self.task = BackGroundTask::None;
+                }
+            }
             BackGroundTask::None => {
                 
             }
         }
         Ok(())
     }
-    pub fn update(&mut self, backend: &BackEnd) {
-        match self.step(backend) {
+    pub fn update(&mut self, backend: &BackEnd, ctx: &egui::Context) {
+        match self.step(backend, ctx) {
             Ok(_) => {
                 
             },
@@ -79,6 +99,8 @@ impl MainScreen {
         if self.modal == UiModal::AddChats {
             self.draw_add_chats(ui);
         }
+        
         self.draw_chats_panel(ui);
+        self.draw_uploader(ui);
     }
 }

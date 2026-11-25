@@ -35,3 +35,9 @@ pub struct PendingImage {
     pub msg_id: MessageId,
     pub topic_id: Option<TopicId>
 }
+
+pub struct DecodedImage {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}

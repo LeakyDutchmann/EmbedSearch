@@ -1,11 +1,12 @@
 use crate::backend::{
-    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, telegram::TelegramClient, types::{ChatId, MessageId, TopicId}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic}
+    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, telegram::TelegramClient, types::{ChatId, DecodedImage, MessageId, TopicId}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic}
 };
 
 use anyhow::anyhow;
 use grammers_client::client::LoginToken;
 use image::DynamicImage;
 use std::collections::HashMap;
+use rfd::AsyncFileDialog;
 
 pub struct SearchEngine {
     embedder: Embedder,
@@ -242,6 +243,26 @@ impl SearchEngine {
         
         let images = self.telegram_client.download_images(working_chat.peer_ref.clone(), msg_ids).await?;
         Ok(images)
+    }
+    ///This function returns raw rgba image, so then GUI converts it then into Egui's format
+    pub async fn upload_image(&self) -> anyhow::Result<DecodedImage> {
+        let opt = AsyncFileDialog::new().pick_file().await;
+        
+        let Some(file) = opt else {
+            return Err(anyhow!("Failed to pick a file!"));
+        };
+
+        let data = file.read().await;
+        let image = image::load_from_memory(&data)?;
+        let rgba = image.to_rgba8();
+        
+        let decoded = DecodedImage {
+            width: rgba.width() as usize,
+            height: rgba.height() as usize,
+            rgba: rgba.into_raw(),
+        };
+        
+        Ok(decoded)
     }
 }
 

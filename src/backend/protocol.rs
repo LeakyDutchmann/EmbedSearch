@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use backend::search::SearchEngine;
 use crate::backend;
-use backend::types::{ChatId, TopicId};
+use backend::types::{ChatId, TopicId, DecodedImage};
 use backend::workingchat::{Chat, Topic};
 use tokio::sync::oneshot;
 
@@ -46,6 +46,9 @@ pub enum Request {
     },
     RefreshAppData {
         feedback: oneshot::Sender<anyhow::Result<InitializeResponse>>
+    },
+    UploadImage {
+        feedback: oneshot::Sender<anyhow::Result<DecodedImage>>
     },
     GetChats,
     SetWorkingChats{chats: HashMap<ChatId, Option<HashSet<TopicId>>>, feedback: oneshot::Sender<anyhow::Result<()>>},
@@ -186,6 +189,13 @@ impl BackEnd {
                         }.await;
                         feedback.send(result);
                     }
+                    Request::UploadImage { feedback } => {
+                        let result = async {
+                            let image = engine.upload_image().await;
+                            image
+                        }.await;
+                        feedback.send(result);
+                    }
                     _ => {
                         
                     }
@@ -231,6 +241,11 @@ impl BackEnd {
     pub fn index_chats(&self) -> anyhow::Result<Pending<()>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::IndexChats{feedback: rp_tx})?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn upload_image(&self) -> anyhow::Result<Pending<DecodedImage>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::UploadImage{feedback: rp_tx})?;
         Ok(Pending {receiver: rx })
     }
  }

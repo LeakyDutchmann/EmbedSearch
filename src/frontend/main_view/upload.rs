@@ -1,15 +1,22 @@
 
+use egui::TextureHandle;
+
 use super::MainScreen;
 use super::BackGroundTask;
+
+pub struct UploadedImage {
+    pub handle: TextureHandle,
+    pub raw: Vec<u8>,
+}
 
 impl MainScreen {
     pub fn draw_uploader(&mut self, ui: &mut egui::Ui) {
         match self.task {
             BackGroundTask::None => {
                 let upload = match &self.uploaded_image {
-                    Some(texture) => {
+                    Some(uploaded) => {
                         ui.add_sized([400.0, 400.0], egui::Button::image(
-                            egui::Image::new(texture).fit_to_exact_size(egui::vec2(350.0, 350.0))
+                            egui::Image::new(&uploaded.handle).fit_to_exact_size(egui::vec2(350.0, 350.0))
                         ))
                     },
                     None => {
@@ -26,9 +33,9 @@ impl MainScreen {
             _ => {
                 
                 let unavailable = match &self.uploaded_image {
-                    Some(texture) => {
+                    Some(uploaded) => {
                         ui.add_sized([400.0, 400.0], egui::Button::new(
-                            egui::Image::new(texture).fit_to_exact_size(egui::vec2(350.0, 350.0))
+                            egui::Image::new(&uploaded.handle).fit_to_exact_size(egui::vec2(350.0, 350.0))
                         ))
                     },
                     None => {

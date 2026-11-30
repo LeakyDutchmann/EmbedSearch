@@ -11,10 +11,11 @@ use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
 use super::task::drive;
 use super::widgets::draw_avatar_placeholder;
 
-use egui::TextureHandle;
+
 use selection::Selection;
 use data::AppData;
 use enums::{UiModal, BackGroundTask};
+use upload::UploadedImage;
 
 
 pub struct MainScreen {
@@ -24,7 +25,7 @@ pub struct MainScreen {
     error: Option<String>,
     task: BackGroundTask,
     input: String,
-    uploaded_image: Option<TextureHandle>,
+    uploaded_image: Option<UploadedImage>,
 }
 
 impl MainScreen {
@@ -74,7 +75,11 @@ impl MainScreen {
                         gui_image,
                         egui::TextureOptions::default()
                     );
-                    self.uploaded_image = Some(texture);
+                    let uploaded = UploadedImage {
+                        handle: texture,
+                        raw: img.rgba
+                    };
+                    self.uploaded_image = Some(uploaded);
                     self.task = BackGroundTask::None;
                 }
             }

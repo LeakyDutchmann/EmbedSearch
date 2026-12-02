@@ -2,16 +2,27 @@ use std::collections::{HashMap, HashSet};
 use super::{ChatId, TopicId};
 use super::types::UiTopic;
 
+
+#[derive(Clone)]
+pub enum SearchSource {
+    Chat(ChatId),
+    Topic(ChatId, TopicId),
+    None
+}
+
+
 pub struct Selection {
     pub selected_chats: HashSet<ChatId>,
     pub selected_topics: HashMap<ChatId, HashSet<UiTopic>>,
+    pub search_from: SearchSource
 }
 
 impl Selection {
     pub fn init() -> Self {
         Selection { 
             selected_chats: HashSet::new(),
-            selected_topics: HashMap::new()
+            selected_topics: HashMap::new(),
+            search_from: SearchSource::None,
         }
     }
     pub fn is_chat_selected(&self, id: &ChatId) -> bool {
@@ -59,6 +70,7 @@ impl Selection {
     pub fn clear(&mut self) {
         self.selected_chats.clear();
         self.selected_topics.clear();
+        self.search_from = SearchSource::None;
     }
     pub fn select_chat(&mut self, id: &ChatId) {
         self.selected_chats.insert(id.clone());

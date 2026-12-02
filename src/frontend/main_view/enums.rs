@@ -1,6 +1,6 @@
-use super::{Pending, InitializeResponse};
+use super::{Pending, InitializeResponse, types::UiChat};
 
-use crate::backend::types::DecodedImage;
+use crate::backend::{search::SearchResult, types::DecodedImage};
 
 
 pub enum BackGroundTask {
@@ -8,11 +8,13 @@ pub enum BackGroundTask {
     Refreshing(Option<Pending<InitializeResponse>>),
     Indexing(Option<Pending<()>>),
     UploadingImage(Option<Pending<DecodedImage>>),
+    SearchingImage(Option<Pending<Vec<SearchResult>>>),
     None,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone)]
 pub enum UiModal {
     AddChats,
+    SearchConfirmation(UiChat),
     None,
 }

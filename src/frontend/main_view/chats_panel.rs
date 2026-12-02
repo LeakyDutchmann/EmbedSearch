@@ -1,9 +1,13 @@
+use crate::frontend::widgets::draw_avatar_placeholder;
+
 use super::MainScreen;
-use super::{UiModal, BackGroundTask, AppData};
+use super::{UiModal, BackGroundTask, AppData, Selection};
+use super::types::{RowData, CHAT_ROW_HEIGHT, UiChat};
 
 impl MainScreen {
     pub fn draw_chats_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left(egui::Id::unique("LeftP"))
+            .min_size(200.0)
             .resizable(true)
             .show(ui, |ui| {
                 egui::Frame::new()
@@ -12,13 +16,14 @@ impl MainScreen {
                     .inner_margin(10.0)
                     .show(ui, |ui| {     
                         draw_header(ui, &mut self.modal);
-                        draw_chats_list(ui, &self.task, &self.app_data);
+                        ui.add_space(10.0);
+                        draw_chats_list(ui, &mut self.task, &self.app_data, &mut self.selection, &mut self.modal);
                     });
         });
     }
 }
 
-fn draw_chats_list(ui: &mut egui::Ui, task: &BackGroundTask, app_data: &AppData) {
+fn draw_chats_list(ui: &mut egui::Ui, task: &mut BackGroundTask, app_data: &AppData, selection: &mut Selection, modal: &mut UiModal) {
     egui::ScrollArea::vertical()
         .show(ui, |ui| {
             match task {
@@ -47,22 +52,49 @@ fn draw_chats_list(ui: &mut egui::Ui, task: &BackGroundTask, app_data: &AppData)
                         });
                 },
                 _ => {
-                    for chat in &app_data.indexed_chats {
-                        egui::Frame::new()
-                            .show(ui, |ui| {
-                                egui::Frame::new()
-                                    .show(ui, |ui| {
-                                        ui.label(&chat.name);
-                                        if let Some(topics) = &chat.topics {
-                                            ui.separator();
-                                            for topic in topics {
-                                                ui.label(&topic.name);
-                                            }
-                                        }
-                                    });
+                    let rows = app_data.indexed_chats.len();
+                    let row_height = CHAT_ROW_HEIGHT;
+                    
+                    let row = RowData {
+                        height: row_height,
+                        count: rows,
+                    };
+                    let chats = &app_data.indexed_chats.iter().map(|c| c.clone()).collect::<Vec<UiChat>>();
+                    
+                    egui::ScrollArea::vertical()
+                        .show_rows(ui, row.height, row.count, |ui, row_range| {
+                            for row in row_range {
+                                let chat = &chats[row];
+                                let mut f = egui::Frame::new();
+
+                                let inner = f.show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            draw_avatar_placeholder(ui);
+                                            ui.label(&chat.name);
+                                            ui.add_space(ui.available_width());
+                                        });
+                                });
                                 
-                            });
-                    }
+                                let response = ui.interact(
+                                    inner.response.rect,
+                                    ui.id().with(&chat.id),
+                                    egui::Sense::click(),
+                                );
+                                
+                                if response.hovered() {
+                                    ui.painter().rect_stroke(
+                                            inner.response.rect,
+                                            10.0,
+                                            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(70, 70, 70, 255)),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                }
+                                if response.clicked() {
+                                    println!("Opening modal");
+                                    *modal = UiModal::SearchConfirmation(chat.clone());
+                                }
+                            }
+                        });
                 }
             }
         });

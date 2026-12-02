@@ -2,12 +2,8 @@
 use super::MainScreen;
 use super::Selection;
 use super::{UiModal, BackGroundTask, AppData};
-use super::types::{UiTopic, UiChat};
+use super::types::{UiTopic, UiChat, RowData, CHAT_ROW_HEIGHT};
 
-struct RowData {
-    height: f32,
-    count: usize,
-}
 
 impl MainScreen {
     pub fn draw_add_chats(&mut self, ui: &mut egui::Ui) {
@@ -46,7 +42,7 @@ impl MainScreen {
                         ui.separator();
                         
                         let rows = chats.len();
-                        let row_height = 50.0;
+                        let row_height = CHAT_ROW_HEIGHT;
                         
                         let row = RowData {
                             height: row_height,

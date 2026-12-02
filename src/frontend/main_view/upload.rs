@@ -4,9 +4,13 @@ use egui::TextureHandle;
 use super::MainScreen;
 use super::BackGroundTask;
 
+
+#[derive(Clone)]
 pub struct UploadedImage {
     pub handle: TextureHandle,
     pub raw: Vec<u8>,
+    pub height: u32,
+    pub width: u32,
 }
 
 impl MainScreen {

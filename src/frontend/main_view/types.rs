@@ -45,3 +45,12 @@ pub enum UiRow<'a> {
     Chat(&'a UiChat),
     Row(&'a UiChat, &'a Vec<UiTopic>)
 }
+
+
+pub static CHAT_ROW_HEIGHT: f32 = 50.0;
+
+
+pub struct RowData {
+    pub height: f32,
+    pub count: usize,
+}

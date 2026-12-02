@@ -258,8 +258,8 @@ impl SearchEngine {
         let raw = rgba.clone().into_raw();
         
         let decoded = DecodedImage {
-            width: rgba.width() as usize,
-            height: rgba.height() as usize,
+            width: rgba.width(),
+            height: rgba.height(),
             rgba: raw,
         };
         

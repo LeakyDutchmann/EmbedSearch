@@ -37,7 +37,7 @@ pub struct PendingImage {
 }
 
 pub struct DecodedImage {
-    pub width: usize,
-    pub height: usize,
+    pub width: u32,
+    pub height: u32,
     pub rgba: Vec<u8>,
 }

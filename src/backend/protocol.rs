@@ -4,8 +4,10 @@ use anyhow::anyhow;
 use tokio::task::JoinHandle;
 use std::collections::{HashMap, HashSet};
 
-use backend::search::SearchEngine;
+use backend::search::{SearchEngine, SearchResult};
 use crate::backend;
+use crate::frontend::main_view::selection::SearchSource;
+use crate::frontend::main_view::upload::UploadedImage;
 use backend::types::{ChatId, TopicId, DecodedImage};
 use backend::workingchat::{Chat, Topic};
 use tokio::sync::oneshot;
@@ -54,7 +56,7 @@ pub enum Request {
     SetWorkingChats{chats: HashMap<ChatId, Option<HashSet<TopicId>>>, feedback: oneshot::Sender<anyhow::Result<()>>},
     LoadIndexed,
     IndexChats{feedback: oneshot::Sender<anyhow::Result<()>>},
-    SearchImage,
+    SearchImage{feedback: oneshot::Sender<anyhow::Result<Vec<SearchResult>>>, source: SearchSource, img: UploadedImage},
     GetImages,
     
 }
@@ -195,6 +197,33 @@ impl BackEnd {
                             image
                         }.await;
                         feedback.send(result);
+                    },
+                    Request::SearchImage { feedback, source, img } => {
+                        let result = async {
+                            let (chat_id, topic_id) = match source {
+                                SearchSource::Chat(id) => {
+                                    (id, None)
+                                },
+                                SearchSource::Topic(chat_id, topic_id ) => {
+                                    (chat_id, Some(topic_id))
+                                }
+                                SearchSource::None => {
+                                    return Err(anyhow!("No search source specified"))
+                                }
+                            };
+                            
+                            let Some(rgb) = image::RgbImage::from_raw(img.width, img.height, img.raw) else {
+                                return Err(anyhow!("Failed to convert raw image into rgb format"));
+                            };
+                            
+                            let img = image::DynamicImage::ImageRgb8(
+                                rgb
+                            );
+                            let res = engine.search_image(img, chat_id, topic_id);
+
+                            res
+                        }.await;
+                        feedback.send(result);
                     }
                     _ => {
                         
@@ -246,6 +275,11 @@ impl BackEnd {
     pub fn upload_image(&self) -> anyhow::Result<Pending<DecodedImage>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::UploadImage{feedback: rp_tx})?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn search_image(&self, source: SearchSource, uploaded: UploadedImage) -> anyhow::Result<Pending<Vec<SearchResult>>>{
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::SearchImage{feedback: rp_tx, source, img: uploaded})?;
         Ok(Pending {receiver: rx })
     }
  }

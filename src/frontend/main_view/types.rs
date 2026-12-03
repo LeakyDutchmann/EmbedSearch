@@ -1,4 +1,4 @@
-use crate::backend::types::{ChatId, TopicId};
+use crate::backend::types::{ChatId, TopicId, MessageId};
 use crate::backend::protocol::ChatInfo;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -31,6 +31,16 @@ impl UiChat {
             topics,
         }
     }
+}
+
+
+pub struct Similarity(pub f32);
+
+
+pub struct LoadedImage {
+    pub img: egui::ColorImage,
+    pub msg_id: MessageId,
+    pub chat_id: ChatId,
 }
 
 

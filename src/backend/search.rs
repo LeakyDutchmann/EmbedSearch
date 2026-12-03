@@ -16,10 +16,12 @@ pub struct SearchEngine {
     login_token: Option<LoginToken>,
 }
 
+
+#[derive(Clone)]
 pub struct SearchResult {
-    chat_id: ChatId,
-    msg_id: MessageId,
-    similarity: f32,
+    pub chat_id: ChatId,
+    pub msg_id: MessageId,
+    pub similarity: f32,
 }
 
 impl SearchEngine {

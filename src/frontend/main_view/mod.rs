@@ -3,12 +3,13 @@ pub mod add_chats;
 pub mod data;
 pub mod selection;
 pub mod types;
+pub mod cache;
 pub mod enums;
 pub mod upload;
-pub mod result;
+pub mod results_panel;
 pub mod search_modal;
 
-use crate::backend::types::{ChatId, TopicId};
+use crate::backend::types::{ChatId, TopicId, MessageId};
 use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
 use crate::backend::search::SearchResult;
 use crate::frontend::main_view::selection::SearchSource;
@@ -21,6 +22,7 @@ use selection::Selection;
 use data::AppData;
 use enums::{UiModal, BackGroundTask};
 use upload::UploadedImage;
+use cache::AppCache;
 
 
 
@@ -33,7 +35,8 @@ pub struct MainScreen {
     task: BackGroundTask,
     input: String,
     uploaded_image: Option<UploadedImage>,
-    search_results: Option<Vec<SearchResult>>
+    search_results: Option<Vec<SearchResult>>,
+    cache: AppCache,
 }
 
 impl MainScreen {
@@ -48,6 +51,7 @@ impl MainScreen {
             input: String::new(),
             uploaded_image: None,
             search_results: None,
+            cache: AppCache::init()
         }
     }
     fn step(&mut self, backend: &BackEnd, ctx: &egui::Context) -> anyhow::Result<()> {
@@ -105,7 +109,53 @@ impl MainScreen {
                     println!("got {} results", vec.len());
                     
                     self.search_results = Some(vec);
+                    self.task = BackGroundTask::FetchingImages(None);
+                }
+            },
+            BackGroundTask::FetchingImages(p) => {
+                let images = {
+                    if let Some(vec) = &self.search_results {
+                        //fetching first 50 images. Once again, I will make it scale later
+                        let idx = {
+                            let len = vec.len();
+                            if len <= 50 {
+                                len
+                            } else {
+                                50
+                            }
+                        };
+                        vec[0..idx].to_vec()
+                        
+                    } else {
+                        return Err(anyhow!("Tried to fetch image from backend, whith no images searched"))
+                    }
+                };
+                if images.is_empty() {
+                    println!("Images is empty")
+                }
+                if let Some(res) = drive(p, || backend.get_images(images.clone())) {
+                    let vec = res?;
+                    
+                    for img in vec {
+                        let id = String::from("Img") + &img.chat_id.id.to_string() + &img.msg_id.id.to_string();
+                        println!("Creating txtr");
+                        let texture = ctx.load_texture(
+                            id,
+                            img.img,
+                            egui::TextureOptions::default()
+                        );
+
+                        for res in &images {
+                            if res.chat_id == img.chat_id && res.msg_id == img.msg_id {
+                                self.cache.images.insert((img.chat_id, img.msg_id), (texture, types::Similarity(res.similarity)));
+                                break;
+                            }
+                        }
+                        
+                    }
                     self.task = BackGroundTask::None;
+                    
+                   
                 }
             },
             BackGroundTask::None => {
@@ -135,8 +185,13 @@ impl MainScreen {
             }
             UiModal::None => {}
         }
-
+        
+        
+        self.draw_search_results(ui);
+        
         self.draw_chats_panel(ui);
+
         self.draw_uploader(ui);
+       
     }
 }

@@ -1,4 +1,4 @@
-use super::{Pending, InitializeResponse, types::UiChat};
+use super::{Pending, InitializeResponse, types::{UiChat, LoadedImage}};
 
 use crate::backend::{search::SearchResult, types::DecodedImage};
 
@@ -9,6 +9,7 @@ pub enum BackGroundTask {
     Indexing(Option<Pending<()>>),
     UploadingImage(Option<Pending<DecodedImage>>),
     SearchingImage(Option<Pending<Vec<SearchResult>>>),
+    FetchingImages(Option<Pending<Vec<LoadedImage>>>),
     None,
 }
 

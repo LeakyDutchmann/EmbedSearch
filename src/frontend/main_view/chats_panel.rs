@@ -6,8 +6,10 @@ use super::types::{RowData, CHAT_ROW_HEIGHT, UiChat};
 
 impl MainScreen {
     pub fn draw_chats_panel(&mut self, ui: &mut egui::Ui) {
+        let max_size = ui.available_width() / 2.0;
         egui::Panel::left(egui::Id::unique("LeftP"))
             .min_size(200.0)
+            .max_size(max_size)
             .resizable(true)
             .show(ui, |ui| {
                 egui::Frame::new()

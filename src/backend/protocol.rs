@@ -1,14 +1,16 @@
 use std::any;
 
 use anyhow::anyhow;
+use egui::SizeHint::Height;
 use tokio::task::JoinHandle;
 use std::collections::{HashMap, HashSet};
 
 use backend::search::{SearchEngine, SearchResult};
 use crate::backend;
 use crate::frontend::main_view::selection::SearchSource;
+use crate::frontend::main_view::types::LoadedImage;
 use crate::frontend::main_view::upload::UploadedImage;
-use backend::types::{ChatId, TopicId, DecodedImage};
+use backend::types::{ChatId, TopicId, DecodedImage, MessageId};
 use backend::workingchat::{Chat, Topic};
 use tokio::sync::oneshot;
 
@@ -57,7 +59,7 @@ pub enum Request {
     LoadIndexed,
     IndexChats{feedback: oneshot::Sender<anyhow::Result<()>>},
     SearchImage{feedback: oneshot::Sender<anyhow::Result<Vec<SearchResult>>>, source: SearchSource, img: UploadedImage},
-    GetImages,
+    GetImages{feedback: oneshot::Sender<anyhow::Result<Vec<LoadedImage>>>, images: Vec<SearchResult>},
     
 }
 
@@ -224,6 +226,58 @@ impl BackEnd {
                             res
                         }.await;
                         feedback.send(result);
+                    },
+                    Request::GetImages { feedback, images} => {
+                        let result = async {
+                            let mut loaded = Vec::new();
+
+                            let mut sorted: HashMap<ChatId, Vec<MessageId>> = HashMap::new();
+                            for image in images {
+                                if let Some(vec) = sorted.get_mut(&image.chat_id) {
+                                    vec.push(image.msg_id);
+                                } else {
+                                    let mut vec = Vec::new();
+                                    vec.push(image.msg_id);
+                                    sorted.insert(image.chat_id, vec);
+                                }
+                            }
+
+                            for (chat_id, msgs) in sorted.into_iter() {
+                                let res = engine.get_images(chat_id.clone(), &msgs).await;
+                                match res {
+                                    Ok(imgs) => {
+                                        for (id, img) in imgs.into_iter() {
+                                            let rgba = img.to_rgba8();
+                                            let w = rgba.width();
+                                            let h = rgba.height();
+                                            let rgba_raw = rgba.clone().into_raw();
+
+                                            println!("Loading color image");
+                                            let gui_img = egui::ColorImage::from_rgba_unmultiplied(
+                                                [w as usize, h as usize],
+                                                &rgba_raw
+                                            );
+                                            println!("Loaded color image");
+                                            
+                                            loaded.push(
+                                                LoadedImage {
+                                                    img: gui_img,
+                                                    msg_id: id,
+                                                    chat_id: chat_id.clone(),
+                                                }
+                                            )    
+                            
+                                        }
+                                    }, 
+                                    Err(e) => {
+                                        //this will doom whole function just because of one error. Might want to change that later on
+                                        return Err(e);
+                                    }
+                                }
+                            }
+                            Ok(loaded)
+                        }.await;
+                        feedback.send(result);
                     }
                     _ => {
                         
@@ -280,6 +334,11 @@ impl BackEnd {
     pub fn search_image(&self, source: SearchSource, uploaded: UploadedImage) -> anyhow::Result<Pending<Vec<SearchResult>>>{
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::SearchImage{feedback: rp_tx, source, img: uploaded})?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn get_images(&self, images: Vec<SearchResult>) -> anyhow::Result<Pending<Vec<LoadedImage>>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::GetImages{feedback: rp_tx, images})?;
         Ok(Pending {receiver: rx })
     }
  }

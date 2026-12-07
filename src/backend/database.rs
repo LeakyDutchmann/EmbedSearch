@@ -32,10 +32,7 @@ impl Database {
         let mut rows = self.connection.query("SELECT msg_id, chat_id, embedding, topic_id FROM images", ()).await?;
         
         let mut result = Vec::new();
-        let mut x = 0;
         while let Some(row) = rows.next().await? {
-            x += 1;
-            println!("Loaded {}", x);
             let msg_id: i32 = row.get(0)?;
             let chat_id: i64 = row.get(1)?;
             let bytes: Vec<u8> = row.get(2)?;    
@@ -65,9 +62,7 @@ impl Database {
         while let Some(row) = rows.next().await? {
             let id: i64 = row.get(0)?;
             let topic_id: Option<i64> = row.get(1)?;
-
             let e = map.entry(ChatId {id}).or_default();
-            println!("Loaded id {}", id);
             if let Some(t_id) = topic_id {
                 e.insert(TopicId { id: t_id});
             }
@@ -100,9 +95,9 @@ impl Database {
               params![msg_id, chat_id, bytes, topic_id]
             ).await?;
             x += 1;
-            println!("Inserted {} into db", x)
+            
         }
-        
+        println!("Inserted {} into db", x);
         trans.commit().await?;
         Ok(())
     }

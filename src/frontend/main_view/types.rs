@@ -5,6 +5,7 @@ use crate::backend::protocol::ChatInfo;
 pub struct UiChat {
     pub id: ChatId,
     pub name: String,
+    pub all_images: Option<usize>,
     pub topics: Option<Vec<UiTopic>>,
 }
 
@@ -28,6 +29,7 @@ impl UiChat {
         UiChat {
             id: info.chat_id,
             name: info.name,
+            all_images: info.all_images,
             topics,
         }
     }

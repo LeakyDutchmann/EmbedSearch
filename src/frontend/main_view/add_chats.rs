@@ -4,6 +4,8 @@ use super::Selection;
 use super::{UiModal, BackGroundTask, AppData};
 use super::types::{UiTopic, UiChat, RowData, CHAT_ROW_HEIGHT};
 
+use crate::backend::types::ChatId;
+
 
 impl MainScreen {
     pub fn draw_add_chats(&mut self, ui: &mut egui::Ui) {
@@ -54,7 +56,7 @@ impl MainScreen {
                             row,
                             chats,
                             &mut self.selection,
-                            &self.app_data
+                            &mut self.app_data
                         );
                         
                         ui.separator();
@@ -78,7 +80,7 @@ fn draw_adder_scrollarea(
     row: RowData,
     chats: &Vec<UiChat>,
     selection: &mut Selection,
-    app_data: &AppData,
+    app_data: &mut AppData,
 ) {
     egui::Frame::new()
         .show(ui, |ui| {
@@ -108,9 +110,11 @@ fn draw_adder_scrollarea(
                             super::draw_avatar_placeholder(ui);
 
                             ui.label(&chat.name);
+                            
                             ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        
                                         if let Some(topics) = &chat.topics {
                                             ui.menu_button("Show topics", |ui| {
                                                 ui.set_min_width(220.0);
@@ -131,6 +135,17 @@ fn draw_adder_scrollarea(
                                                 }
                                             }
                                         }
+                                        ui.add_space(10.0);
+                                        if let Some(count) = chat.all_images {
+                                            ui.label(count.to_string());
+                                            ui.label("Photos:");
+                                        } else {
+                                            if !app_data.request_counts.contains(&chat.id) {
+                                                app_data.request_counts.push(chat.id.clone());
+                                            }
+                                            ui.spinner();
+                                        }
+                                        
                                         
                                         
                                 },

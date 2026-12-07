@@ -1457,6 +1457,7 @@ dependencies = [
  "dotenvy",
  "eframe",
  "egui",
+ "futures",
  "grammers-client",
  "grammers-mtsender",
  "grammers-session",

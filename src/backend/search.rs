@@ -8,20 +8,21 @@ use image::DynamicImage;
 use std::collections::HashMap;
 use rfd::AsyncFileDialog;
 
+#[derive(Clone)]
+pub struct SearchResult {
+    pub chat_id: ChatId,
+    pub msg_id: MessageId,
+    pub similarity: f32,
+}
+
+
+
 pub struct SearchEngine {
     embedder: Embedder,
     telegram_client: TelegramClient,
     database: Database,
     working_chats: HashMap<ChatId, WorkingChat>,
     login_token: Option<LoginToken>,
-}
-
-
-#[derive(Clone)]
-pub struct SearchResult {
-    pub chat_id: ChatId,
-    pub msg_id: MessageId,
-    pub similarity: f32,
 }
 
 impl SearchEngine {
@@ -73,7 +74,7 @@ impl SearchEngine {
         Ok(bool)
     }
 
-    pub async fn get_available_chats(&self) -> anyhow::Result<Vec<Chat>> {
+    pub async fn get_available_chats(&mut self) -> anyhow::Result<Vec<Chat>> {
         self.telegram_client.get_available_chats().await
     }
     pub fn get_working_chats(&self) -> Vec<Chat> {
@@ -91,6 +92,7 @@ impl SearchEngine {
             let chat = Chat {
                 name: chat.name.clone(),
                 chat_id: id.clone(),
+                all_images: None,
                 peer_ref: chat.peer_ref,
                 topics,
             };
@@ -208,7 +210,7 @@ impl SearchEngine {
                         .unwrap()
                 });
         
-                result.retain(|a| a.similarity > 0.5);
+                // result.retain(|a| a.similarity > 0.5);
         
                 
             },
@@ -232,7 +234,7 @@ impl SearchEngine {
                             .unwrap()
                     });
             
-                    result.retain(|a| a.similarity > 0.5);
+                    // result.retain(|a| a.similarity > 0.5);
                 }
             }
         }
@@ -266,6 +268,9 @@ impl SearchEngine {
         };
         
         Ok(decoded)
+    }
+    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<i32> {
+        self.telegram_client.photo_count(id).await
     }
 }
 

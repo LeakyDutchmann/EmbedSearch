@@ -18,7 +18,14 @@ use tokio::sync::oneshot;
 pub struct ChatInfo {
     pub chat_id: ChatId,
     pub name: String,
+    pub all_images: Option<usize>,
     pub topics: Option<Vec<Topic>>
+}
+
+
+pub struct Counter {
+    pub id: ChatId,
+    pub all_images: usize,
 }
 
 
@@ -60,6 +67,7 @@ pub enum Request {
     IndexChats{feedback: oneshot::Sender<anyhow::Result<()>>},
     SearchImage{feedback: oneshot::Sender<anyhow::Result<Vec<SearchResult>>>, source: SearchSource, img: UploadedImage},
     GetImages{feedback: oneshot::Sender<anyhow::Result<Vec<LoadedImage>>>, images: Vec<SearchResult>},
+    FetchCounters{feedback: oneshot::Sender<anyhow::Result<Vec<Counter>>>, source: Vec<ChatId> },
     
 }
 
@@ -118,6 +126,7 @@ impl BackEnd {
                                 chat_info.push(ChatInfo {
                                     chat_id: chat.chat_id,
                                     name: chat.name,
+                                    all_images: chat.all_images,
                                     topics: chat.topics
                                 })
                             }
@@ -128,6 +137,7 @@ impl BackEnd {
                                 a_chats.push(ChatInfo {
                                     chat_id: chat.chat_id,
                                     name: chat.name,
+                                    all_images: chat.all_images,
                                     topics: chat.topics
                                 })
                             }
@@ -173,6 +183,7 @@ impl BackEnd {
                                 chat_info.push(ChatInfo {
                                     chat_id: chat.chat_id,
                                     name: chat.name,
+                                    all_images: chat.all_images,
                                     topics: chat.topics,
                                 })
                             }
@@ -182,6 +193,7 @@ impl BackEnd {
                             for chat in all_chats {
                                 a_chats.push(ChatInfo {
                                     chat_id: chat.chat_id,
+                                    all_images: chat.all_images,
                                     name: chat.name,
                                     topics: chat.topics,
                                 })
@@ -214,11 +226,11 @@ impl BackEnd {
                                 }
                             };
                             
-                            let Some(rgb) = image::RgbImage::from_raw(img.width, img.height, img.raw) else {
+                            let Some(rgb) = image::RgbaImage::from_raw(img.width, img.height, img.raw) else {
                                 return Err(anyhow!("Failed to convert raw image into rgb format"));
                             };
                             
-                            let img = image::DynamicImage::ImageRgb8(
+                            let img = image::DynamicImage::ImageRgba8(
                                 rgb
                             );
                             let res = engine.search_image(img, chat_id, topic_id);
@@ -278,6 +290,18 @@ impl BackEnd {
                             Ok(loaded)
                         }.await;
                         feedback.send(result);
+                    },
+                    Request::FetchCounters { feedback, source } => {
+                        let result = async {
+                            let mut counters = Vec::new();
+                            for id in source {
+                                let count = engine.photo_count(id.clone()).await?;
+                                counters.push(Counter {id, all_images: count as usize});
+                            }
+                            Ok(counters)
+                        }.await;
+                        feedback.send(result);
+                        
                     }
                     _ => {
                         
@@ -339,6 +363,11 @@ impl BackEnd {
     pub fn get_images(&self, images: Vec<SearchResult>) -> anyhow::Result<Pending<Vec<LoadedImage>>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::GetImages{feedback: rp_tx, images})?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn fetch_counters(&self, source: Vec<ChatId>) -> anyhow::Result<Pending<Vec<Counter>>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::FetchCounters { feedback: rp_tx, source })?;
         Ok(Pending {receiver: rx })
     }
  }

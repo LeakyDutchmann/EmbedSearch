@@ -10,6 +10,7 @@ dotenvy = "0.15.7"
 
 eframe = "0.37.0"
 egui = "0.37.0"
+futures = "0.3.34"
 
 grammers-client = "0.12.0"
 grammers-mtsender = "0.12.0"

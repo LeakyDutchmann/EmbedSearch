@@ -8,6 +8,7 @@ use crate::backend::workingchat::ChatContents::Images;
 pub struct Chat {
     pub chat_id: ChatId,
     pub name: String,
+    pub all_images: Option<usize>,
     pub peer_ref: PeerRef,
     pub topics: Option<Vec<Topic>>,
 }

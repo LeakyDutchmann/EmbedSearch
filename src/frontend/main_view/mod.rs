@@ -7,6 +7,7 @@ pub mod cache;
 pub mod enums;
 pub mod upload;
 pub mod results_panel;
+pub mod logger;
 pub mod search_modal;
 
 use crate::backend::types::{ChatId, TopicId, MessageId};
@@ -22,6 +23,7 @@ use selection::Selection;
 use data::AppData;
 use enums::{UiModal, BackGroundTask};
 use upload::UploadedImage;
+use logger::Logger;
 use cache::AppCache;
 
 
@@ -31,9 +33,9 @@ pub struct MainScreen {
     app_data: AppData,
     selection: Selection,
     modal: UiModal,
-    error: Option<String>,
     task: BackGroundTask,
     input: String,
+    logger: Logger,
     uploaded_image: Option<UploadedImage>,
     search_results: Option<Vec<SearchResult>>,
     cache: AppCache,
@@ -46,11 +48,11 @@ impl MainScreen {
             app_data,
             selection: Selection::init(),
             modal: UiModal::None,
-            error: None,
             task: BackGroundTask::None,
             input: String::new(),
             uploaded_image: None,
             search_results: None,
+            logger: Logger::new(),
             cache: AppCache::init()
         }
     }
@@ -106,8 +108,16 @@ impl MainScreen {
                 
                 if let Some(res) = drive(p, || backend.search_image(search_from.clone(), to_search.clone())) {
                     let vec = res?;
-                    println!("got {} results", vec.len());
-                    
+                    let mut best = 0.0;
+                    for res in &vec {
+                        if res.similarity > best {
+                            best = res.similarity;
+                        }
+                    }
+                    let line = format!("Got {} results", vec.len());
+                    self.log(&line);
+                    let line = format!("Highest similarity: {}", best);
+                    self.log(&line);
                     self.search_results = Some(vec);
                     self.task = BackGroundTask::FetchingImages(None);
                 }
@@ -116,6 +126,7 @@ impl MainScreen {
                 let images = {
                     if let Some(vec) = &self.search_results {
                         //fetching first 50 images. Once again, I will make it scale later
+                    
                         let idx = {
                             let len = vec.len();
                             if len <= 50 {
@@ -124,21 +135,18 @@ impl MainScreen {
                                 50
                             }
                         };
-                        vec[0..idx].to_vec()
+                        vec[..idx].to_vec()
                         
                     } else {
                         return Err(anyhow!("Tried to fetch image from backend, whith no images searched"))
                     }
                 };
-                if images.is_empty() {
-                    println!("Images is empty")
-                }
+                
                 if let Some(res) = drive(p, || backend.get_images(images.clone())) {
                     let vec = res?;
                     
                     for img in vec {
                         let id = String::from("Img") + &img.chat_id.id.to_string() + &img.msg_id.id.to_string();
-                        println!("Creating txtr");
                         let texture = ctx.load_texture(
                             id,
                             img.img,
@@ -153,15 +161,33 @@ impl MainScreen {
                         }
                         
                     }
+                    self.log("Fetched images");
                     self.task = BackGroundTask::None;
-                    
-                   
                 }
             },
+            BackGroundTask::FetchingCounters(p) => {
+                if let Some(res) = drive(p, || backend.fetch_counters(self.app_data.request_counts.clone())) {
+                    let vec = res?;
+
+                    for counter in vec {
+                        for chat in &mut self.app_data.available_chats {
+                            if chat.id == counter.id {
+                                chat.all_images = Some(counter.all_images);
+                            }
+                        }
+                    }
+                   
+                    self.task = BackGroundTask::None;
+                }
+            }
             BackGroundTask::None => {
-                
+                if !self.app_data.request_counts.is_empty() {
+                    self.task = BackGroundTask::FetchingCounters(None);
+                }
             }
         }
+
+        
         Ok(())
     }
     pub fn update(&mut self, backend: &BackEnd, ctx: &egui::Context) {
@@ -172,6 +198,7 @@ impl MainScreen {
             Err(e) => {
                 println!("Error ocured: {}", e);
                 self.task = BackGroundTask::None;
+                self.log(&e.to_string());
             }
         }
     }
@@ -190,8 +217,11 @@ impl MainScreen {
         self.draw_search_results(ui);
         
         self.draw_chats_panel(ui);
-
+        self.draw_logger(ui);
         self.draw_uploader(ui);
        
+    }
+    pub fn log(&mut self, line: &str) {
+        self.logger.log(line);
     }
 }

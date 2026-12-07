@@ -23,7 +23,8 @@ use tl::enums::messages::Messages;
 
 
 pub struct TelegramClient {
-    pub client: Client
+    pub client: Client,
+    peers: HashMap<ChatId, PeerRef>
 }
 
 
@@ -39,7 +40,8 @@ impl TelegramClient {
         });
 
         Ok(TelegramClient {
-            client
+            client,
+            peers: HashMap::new(),
         })
     }
     pub async fn request_login_code(&self, api_hash: String, phone: String) -> anyhow::Result<LoginToken> {
@@ -54,7 +56,7 @@ impl TelegramClient {
         let bool = self.client.is_authorized().await?;
         Ok(bool)
     }
-    pub async fn get_available_chats(&self) -> anyhow::Result<Vec<Chat>> {
+    pub async fn get_available_chats(&mut self) -> anyhow::Result<Vec<Chat>> {
         let mut chats: Vec<Chat> = Vec::new();
 
         let mut dialogs = self.client.iter_dialogs();
@@ -65,7 +67,7 @@ impl TelegramClient {
                 Ok(Some(p_r)) => p_r,
                 _ => {return Err(anyhow!("Failed to get peer reference"))}
             };
-
+            
             let topics = {
                 match peer {
                     Peer::Group(g) => {
@@ -73,7 +75,6 @@ impl TelegramClient {
                             match &g.raw {
                                 TlChat::Channel(ch) => {  
                                     if ch.forum {
-                                        println!("Got channel-megagroup with topics: {}", g.title().unwrap());
                                         let tps = self.get_topics(&peer_ref).await?;
                                         Some(tps)
                                     } else {
@@ -92,15 +93,55 @@ impl TelegramClient {
                 }
             };
             
+            let id = ChatId::from_peer_ref(peer_ref.clone())?;
+            
+            self.peers.insert(id.clone(), peer_ref.clone());
+            
             chats.push(Chat {
-                chat_id: ChatId::from_peer_ref(peer_ref.clone())?,
+                chat_id: id,
                 peer_ref,
+                all_images: None,
                 name: peer.name().unwrap_or("Unknown").to_string(),
                 topics,
             });
             
         }
         Ok(chats)
+    }
+    pub async fn get_topics(&self, peer_ref: &PeerRef) -> anyhow::Result<Vec<Topic>> {
+        let peer: tl::enums::InputPeer = peer_ref.into();
+
+        let topics = self.client.invoke(
+            &tl::functions::messages::GetForumTopics {
+                peer: peer,
+                offset_date: 0,
+                offset_id: 0,
+                offset_topic: 0,
+                limit: 100,
+                q: None,
+            }
+        ).await?;
+
+        match topics {
+            tl::enums::messages::ForumTopics::Topics(t) => {
+                let mut f_topics = Vec::new();
+                for topic in t.topics {
+                    match topic {
+                        tl::enums::ForumTopic::Topic(top) => {
+                            let t = Topic {
+                                name: top.title,
+                                id: TopicId{ id: top.id as i64}
+                            };
+                            f_topics.push(t);
+                        },
+                        _ => {
+                            continue;
+                        }
+                    }
+                }
+                return Ok(f_topics);
+            }
+        }
     }
     pub async fn get_unindexed_images(&mut self, chat: &WorkingChat) -> anyhow::Result<Vec<PendingImage>> {
         match &chat.contents {
@@ -319,40 +360,22 @@ impl TelegramClient {
         }
         Ok(images)
     }
-    pub async fn get_topics(&self, peer_ref: &PeerRef) -> anyhow::Result<Vec<Topic>> {
-        let peer: tl::enums::InputPeer = peer_ref.into();
-
-        let topics = self.client.invoke(
-            &tl::functions::messages::GetForumTopics {
-                peer: peer,
-                offset_date: 0,
-                offset_id: 0,
-                offset_topic: 0,
-                limit: 100,
-                q: None,
-            }
-        ).await?;
-
-        match topics {
-            tl::enums::messages::ForumTopics::Topics(t) => {
-                let mut f_topics = Vec::new();
-                for topic in t.topics {
-                    match topic {
-                        tl::enums::ForumTopic::Topic(top) => {
-                            let t = Topic {
-                                name: top.title,
-                                id: TopicId{ id: top.id as i64}
-                            };
-                            f_topics.push(t);
-                        },
-                        _ => {
-                            continue;
-                        }
-                    }
-                }
-                return Ok(f_topics);
-            }
-        }
+    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<i32> {
+        let Some(peer_ref) = self.peers.get(&id) else {
+            return Err(anyhow!("Chat not found. Internal error"))
+        };
+        
+        let res = self.client
+            .invoke(&tl::functions::messages::GetSearchCounters {
+                peer: peer_ref.into(),          // tl::enums::InputPeer
+                saved_peer_id: None,
+                top_msg_id: None,
+                filters: vec![tl::enums::MessagesFilter::InputMessagesFilterPhotos],
+            })
+            .await?;
+    
+        let tl::enums::messages::SearchCounter::Counter(c) = &res[0];
+        Ok(c.count)
     }
 }
 

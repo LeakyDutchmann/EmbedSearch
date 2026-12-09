@@ -227,7 +227,6 @@ impl TelegramClient {
 
                 for (topic_id, topic) in topics {
                     println!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len());
-                    println!("Loading from topic: {}", topic.name);
                     let peer = chat.peer_ref;
                     let mut ids = vec![];
                     let mut offset_id = 0;
@@ -251,8 +250,7 @@ impl TelegramClient {
                     let total = ids.len();
                     ids.retain(|id| !topic.indexed_images.contains_key(&MessageId {id: id.clone()}));
 
-                    println!("Total: {total}");
-                    println!("Retained: {}", ids.len());
+                    println!("All messages inside {}/{}: {total}", chat.name, topic.name);
 
                     for chunk in ids.chunks(100) {
                         let messages = match self.client.get_messages_by_id(peer.clone(), &chunk).await {
@@ -268,7 +266,6 @@ impl TelegramClient {
                                 continue;
                             }
                         };
-                        println!("Converted msgs: {}", messages.len());
 
                         for (id, opt) in chunk.iter().zip(messages) {
                             let Some(msg) = opt else {

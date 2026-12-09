@@ -157,18 +157,13 @@ impl SearchEngine {
         let start = tokio::time::Instant::now();
         for (chat_id, chat) in &mut self.working_chats {
             let start = tokio::time::Instant::now();
-            let now = tokio::time::Instant::now();
             if !ids.contains(&chat_id) {
                 println!("Skipped chat: {}", chat.name);
                 continue;
             }
             let images = self.telegram_client.get_unindexed_images(chat).await?;
-            println!("Time getting images: {:?}", now.elapsed());
-            let now = tokio::time::Instant::now();
             let raw_indexed = self.embedder.index_images(images)?;
             let mut indexed = Vec::new();
-            println!("Time indexing: {:?}", now.elapsed());
-            let now = tokio::time::Instant::now();
             for raw in raw_indexed {
                 indexed.push( DbIndexedImage {
                     chat_id: chat_id.clone(),
@@ -178,8 +173,6 @@ impl SearchEngine {
                 });
             }
             self.database.save_indexed(&indexed).await?;
-            println!("Time saving to db: {:?}", now.elapsed());
-            let now = tokio::time::Instant::now();
             for img in indexed {
                 match &mut chat.contents {
                     ChatContents::Images(indexed_images) => {
@@ -195,7 +188,6 @@ impl SearchEngine {
                     }
                 }
             }
-            println!("Time inserting: {:?}", now.elapsed());
             println!("Finished indexing chat {} in {:?}", chat.name, start.elapsed());
         }
         println!("Finished indexing chats in {:?}", start.elapsed());

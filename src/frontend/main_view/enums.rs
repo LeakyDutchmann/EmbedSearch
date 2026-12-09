@@ -15,6 +15,41 @@ pub enum BackGroundTask {
     None,
 }
 
+impl std::fmt::Debug for BackGroundTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        let line = match &self {
+            BackGroundTask::AddingChats(_) => {
+                "AddingChats"
+            },
+            BackGroundTask::FetchingCounters(_) => {
+                "FetchingCounters"
+            },
+            BackGroundTask::FetchingImages(_) => {
+                "Fetching images"
+            },
+            BackGroundTask::Indexing(_) => {
+                "Indexing"
+            },
+            BackGroundTask::Refreshing(_) => {
+                "Refreshing"
+            },
+            BackGroundTask::SearchingImage(_) => {
+                "Searching"
+            },
+            BackGroundTask::UpdatingChats(_) => {
+                "Updating"
+            },
+            BackGroundTask::UploadingImage(_) => {
+                "Uploading"
+            }
+            BackGroundTask::None => {
+                "None"
+            }
+        };
+        f.write_str(line)
+    }
+}
+
 #[derive(PartialEq, Clone)]
 pub enum UiModal {
     AddChats,

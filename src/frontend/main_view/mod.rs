@@ -25,7 +25,7 @@ use enums::{UiModal, BackGroundTask};
 use upload::UploadedImage;
 use logger::Logger;
 use cache::AppCache;
-
+use std::collections::HashMap;
 
 
 
@@ -151,6 +151,9 @@ impl MainScreen {
                 
                 if let Some(res) = drive(p, || backend.get_images(images.clone())) {
                     let vec = res?;
+                    self.cache.images.clear();
+                    let mut similarities: HashMap<_, _> = images.iter().map(|r| ((r.chat_id.clone(), r.msg_id.clone()), types::Similarity(r.similarity)))
+                        .collect();
                     
                     for img in vec {
                         let id = String::from("Img") + &img.chat_id.id.to_string() + &img.msg_id.id.to_string();
@@ -160,11 +163,8 @@ impl MainScreen {
                             egui::TextureOptions::default()
                         );
 
-                        for res in &images {
-                            if res.chat_id == img.chat_id && res.msg_id == img.msg_id {
-                                self.cache.images.insert((img.chat_id, img.msg_id), (texture, types::Similarity(res.similarity)));
-                                break;
-                            }
+                        if let Some(similarity) = similarities.remove(&(img.chat_id.clone(), img.msg_id.clone())) {
+                            self.cache.images.insert((img.chat_id, img.msg_id), (texture, similarity));
                         }
                         
                     }
@@ -173,9 +173,12 @@ impl MainScreen {
                 }
             },
             BackGroundTask::FetchingCounters(p) => {
-                if let Some(res) = drive(p, || backend.fetch_counters(self.app_data.request_counts.clone())) {
-                    let vec = res?;
+                let to_request = self.app_data.request_counts.clone();
+                if let Some(res) = drive(p, || backend.fetch_counters(to_request.clone())) {
 
+                    self.app_data.request_counts.retain(|id| !to_request.contains(&id));
+                    let vec = res?;
+                    
                     for counter in vec {
                         for chat in &mut self.app_data.available_chats {
                             if chat.id == counter.id {

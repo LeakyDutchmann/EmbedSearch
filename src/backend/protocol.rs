@@ -28,7 +28,6 @@ pub struct Counter {
     pub all_images: usize,
 }
 
-
 pub struct InitializeResponse {
     pub indexed_chats: Vec<ChatInfo>,
     pub available_chats: Vec<ChatInfo>,
@@ -72,7 +71,7 @@ pub enum Request {
     
 }
 
-
+#[derive(Debug)]
 pub struct Pending<T> {
     receiver: oneshot::Receiver<anyhow::Result<T>>,
 }
@@ -245,6 +244,7 @@ impl BackEnd {
                         feedback.send(result);
                     },
                     Request::GetImages { feedback, images} => {
+                        println!("received get_images request");
                         let result = async {
                             let mut loaded = Vec::new();
 
@@ -269,12 +269,12 @@ impl BackEnd {
                                             let h = rgba.height();
                                             let rgba_raw = rgba.clone().into_raw();
 
-                                            println!("Loading color image");
+                                            
                                             let gui_img = egui::ColorImage::from_rgba_unmultiplied(
                                                 [w as usize, h as usize],
                                                 &rgba_raw
                                             );
-                                            println!("Loaded color image");
+
                                             
                                             loaded.push(
                                                 LoadedImage {
@@ -294,6 +294,7 @@ impl BackEnd {
                             }
                             Ok(loaded)
                         }.await;
+                        println!("Sent get_images result");
                         feedback.send(result);
                     },
                     Request::FetchCounters { feedback, source } => {
@@ -373,6 +374,7 @@ impl BackEnd {
     pub fn get_images(&self, images: Vec<SearchResult>) -> anyhow::Result<Pending<Vec<LoadedImage>>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::GetImages{feedback: rp_tx, images})?;
+        println!("Sent get_images request");
         Ok(Pending {receiver: rx })
     }
     pub fn fetch_counters(&self, source: Vec<ChatId>) -> anyhow::Result<Pending<Vec<Counter>>> {

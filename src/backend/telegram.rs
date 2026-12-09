@@ -324,9 +324,7 @@ impl TelegramClient {
 
                         }
                     }
-
-                    
-                    
+ 
                     println!("Got {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name);
                     println!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo);
                 }
@@ -366,13 +364,11 @@ impl TelegramClient {
                         id: msg.id() 
                     };
                     
-                    println!("id: {}", msg_id.id);
                     self.client.pin_message(chat.peer_ref.clone(), msg_id.id).await?;
                     
                     let Some(Media::Photo(photo)) = msg.media() else {
                         continue;
                     };
-                    println!("{:?}", photo);
                     let mut download = self.client.iter_download(&photo);
                     bytes.clear();
 
@@ -485,15 +481,17 @@ impl TelegramClient {
         Ok(msg_vec)
     }
     pub async fn download_images(&self, peer_ref: PeerRef, msg_ids: &[MessageId] ) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
+        let mut to_retry = Vec::new();
+        
+        let mut images: HashMap<MessageId, DynamicImage> = HashMap::new();
         let message_ids: Vec<i32> = msg_ids.iter().map(|s| s.id).collect();
+
         let messages = self.client.get_messages_by_id(peer_ref, &message_ids).await?;
 
         let messages: Vec<grammers_client::message::Message> = messages.into_iter().filter(|m| m.is_some()).map(|m| m.unwrap()).collect();
         let count = message_ids.len() - messages.len();
         println!("Lost {} messages", count);
 
-        let mut images: HashMap<MessageId, DynamicImage> = HashMap::new();
-        
         let mut bytes: Vec<u8> = Vec::new();
         for msg in messages {
             let Some(media) = msg.media() else {
@@ -507,12 +505,32 @@ impl TelegramClient {
                 Media::Photo(photo) => {
                     let mut download = self.client.iter_download(&photo);
 
-                    while let Some(chunk) = download.next().await? {
-                        bytes.extend(chunk);
+                    let mut ok = true;
+                    loop {
+                        match download.next().await {
+                            Ok(Some(chunk)) => {
+                                bytes.extend(chunk);
+                            },
+                            Ok(None) => break,
+                            Err(e) => {
+                                println!("Failed to download image: {}", e);
+                                to_retry.push(id);
+                                ok = false;
+                                break;
+                            }
+                        }
                     }
                     
-                    let Ok(img) = image::load_from_memory(&bytes) else {
+                    if !ok {
                         continue;
+                    }
+                    
+                    let img = match image::load_from_memory(&bytes) {
+                        Ok(img) => img,
+                        Err(e) => {
+                            println!("Error ocured while loading image from memory: {}", e);
+                            continue;
+                        }
                     };
                     
                     images.insert(MessageId { id }, img);
@@ -520,6 +538,66 @@ impl TelegramClient {
                 _ => {
                     continue;
                 }
+            }
+        }
+        
+        let attempts = vec![0, 1, 3, 10];
+        for delay in attempts {
+            if delay > 0 {
+                tokio::time::sleep(tokio::time::Duration::from_secs(delay)).await;
+            }
+            println!("Retrying to get images after {} seconds", delay);
+            
+            let messages = match self.client.get_messages_by_id(peer_ref, &to_retry).await {
+                Ok(msgs) => msgs,
+                Err(e) => {
+                    println!("Failed to get messages by their ids: {}", e);
+                    continue;
+                }
+            };
+
+            let messages: Vec<grammers_client::message::Message> = messages.into_iter().filter(|m| m.is_some()).map(|m| m.unwrap()).collect();
+            
+            let mut bytes: Vec<u8> = Vec::new();
+            for msg in messages {
+                let Some(Media::Photo(photo)) = msg.media() else {
+                    continue;
+                };
+    
+                let id = msg.id();
+                
+                bytes.clear();
+                let mut download = self.client.iter_download(&photo);
+
+                let mut ok = true;
+                loop {
+                    match download.next().await {
+                        Ok(Some(chunk)) => {
+                            bytes.extend(chunk);
+                        },
+                        Ok(None) => break,
+                        Err(e) => {
+                            println!("Failed to download image: {}", e);
+                            to_retry.push(id);
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                
+                if !ok {
+                    continue;
+                }
+                
+                let img = match image::load_from_memory(&bytes) {
+                    Ok(img) => img,
+                    Err(e) => {
+                        println!("Error ocured while loading image from memory: {}", e);
+                        continue;
+                    }
+                };
+                
+                images.insert(MessageId { id }, img);
             }
         }
         Ok(images)

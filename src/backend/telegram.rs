@@ -18,7 +18,7 @@ use backend::types::{ChatId, PendingImage, MessageId, TopicId};
 
 
 
-use grammers_tl_types as tl;
+use grammers_tl_types::{self as tl, functions::messages};
 use tl::enums::messages::Messages;
 
 
@@ -144,52 +144,86 @@ impl TelegramClient {
         }
     }
     pub async fn get_unindexed_images(&mut self, chat: &WorkingChat) -> anyhow::Result<Vec<PendingImage>> {
+        let mut to_retry: Vec<(i32, Option<TopicId>)> = Vec::new();
+        let mut images = Vec::new();
+        let mut bytes = Vec::new();
+        let (mut missing, mut not_photo, mut failed) = (0, 0, 0);
+        
         match &chat.contents {
             ChatContents::Images(indexed_images) => {
                 let mut messages = self.client.iter_messages(chat.peer_ref);
-                           
-                let mut images = Vec::new();
-                let mut bytes = Vec::new();
-                let mut x = 0;
-                while let Some(msg) = messages.next().await? {
-                    let Some(media) = msg.media() else {
-                        continue 
-                    };
-        
-                    let msg_id = MessageId{id: msg.id()};
-                    
-                    if indexed_images.contains_key(&msg_id) {
-                        continue;
-                    }
-                    
-                    match media {
-                        Media::Photo(photo) => {
-                            bytes.clear();
+                
+                loop {
+                    match messages.next().await {
+                        Ok(Some(msg)) => {
+                            let Some(Media::Photo(photo)) = msg.media() else {
+                                continue 
+                            };
+
+                            let msg_id = MessageId{id: msg.id()};
+                            
+                            if indexed_images.contains_key(&msg_id) {
+                                continue;
+                            }
                             
                             let mut download = self.client.iter_download(&photo);
-                
-                            while let Some(chunk) = download.next().await? {
-                                bytes.extend(chunk);
+                            bytes.clear();
+                            let mut ok = true;
+                            
+                            loop {
+                                match download.next().await {
+                                    Ok(Some(ch)) => {
+                                        bytes.extend(ch);
+                                    },
+                                    Ok(None) => {
+                                        break;
+                                    }
+                                    Err(e) => {
+                                        println!("Error ocured while loading message {}", e);
+                                        to_retry.push((msg_id.id.clone(), None));
+                                        ok = false;
+                                        failed += 1;
+                                        break
+                                    }
+                                }
                             }
-                            x += 1;
-                            println!("Loaded {} images", x);
-                            let img = image::load_from_memory(&bytes)?;
+
+                            if !ok {
+                                failed += 1;
+                                continue;
+                            }
+
+                            let img = match image::load_from_memory(&bytes) {
+                                Ok(img) => img,
+                                Err(e) => {
+                                    println!("Failed to load image from memory {}", e);
+                                    failed += 1;
+                                    continue;
+                                }
+                            };
+                            
                             images.push(PendingImage {
                                 img,
                                 msg_id,
                                 topic_id: None,
-                            });             
+                            });     
                         },
-                        _ => continue
+                        
+                        Ok(None) => {
+                            break;
+                        }
+                        Err(e) => {
+                            println!("Error ocured while iterating over messages: {}", e);
+                            break;
+                        }
                     }
                 }
-                println!("Got {} images from chat: {}", images.len(), chat.name);
-                Ok(images)
+                println!("Got {} photos from {}", images.len(), chat.name);
+                println!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo);
             }, 
             ChatContents::Topics(topics) => {
-                let mut images = Vec::new();
+                
                 let mut bytes = Vec::new();
-                let mut x = 0;
 
                 for (topic_id, topic) in topics {
                     println!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len());
@@ -197,11 +231,15 @@ impl TelegramClient {
                     let peer = chat.peer_ref;
                     let mut ids = vec![];
                     let mut offset_id = 0;
-
-                    let mut x = 0;
                     
                     loop {
-                        let page = self.fetch_page_mtproto(offset_id, &peer, &topic_id).await?;
+                        let page = match self.fetch_page_mtproto(offset_id, &peer, &topic_id).await {
+                            Ok(page) => page,
+                            Err(e) => {
+                                println!("Failed to fetch MTPROTO page {}", e);
+                                continue;
+                            }
+                        }; 
                         for msg in page.iter() {
                             ids.push(msg.id);
                         }
@@ -210,49 +248,178 @@ impl TelegramClient {
                         };
                         offset_id = new_offset;
                     }
-                    
-                    let messages = self.client.get_messages_by_id(peer, &ids).await?;
-                    for opt in messages {
-                        if let Some(msg) = opt {
-                            let Some(media) = msg.media() else {
-                                continue 
+                    let total = ids.len();
+                    ids.retain(|id| !topic.indexed_images.contains_key(&MessageId {id: id.clone()}));
+
+                    println!("Total: {total}");
+                    println!("Retained: {}", ids.len());
+
+                    for chunk in ids.chunks(100) {
+                        let messages = match self.client.get_messages_by_id(peer.clone(), &chunk).await {
+                            Ok(msgs) => msgs,
+                            Err(e) => {
+                                println!("Failed to get messages by id {}", e);
+                                failed += chunk.len();
+                                let mut to_insert = Vec::new();
+                                for id in chunk {
+                                    to_insert.push((id.clone(), Some(topic_id.clone())));
+                                }
+                                to_retry.extend(to_insert);
+                                continue;
+                            }
+                        };
+                        println!("Converted msgs: {}", messages.len());
+
+                        for (id, opt) in chunk.iter().zip(messages) {
+                            let Some(msg) = opt else {
+                                missing += 1;
+                                continue;
                             };
-                
+
                             let msg_id = MessageId{id: msg.id()};
+
+                            let Some(Media::Photo(photo)) = msg.media() else {
+                                not_photo += 1;
+                                continue;
+                            };
                             
-                            if topic.indexed_images.contains_key(&msg_id) {
+                            bytes.clear();
+                            
+                            let mut download = self.client.iter_download(&photo);
+
+                            let mut ok = true;
+                            loop {
+                                match download.next().await {
+                                    Ok(Some(ch)) => {
+                                        bytes.extend(ch);
+                                    },
+                                    Ok(None) => {
+                                        break
+                                    },
+                                    Err(e) => {
+                                       println!("Error ocured while donwloading message {}", e);
+                                       to_retry.push((msg.id(), Some(topic_id.clone())));
+                                       ok = false;
+                                       break;
+                                    }
+                                }
+                            }
+                            
+                            if !ok {
+                                failed += 1;
                                 continue;
                             }
                             
-                            match media {
-                                Media::Photo(photo) => {
-                                    bytes.clear();
-                                    
-                                    let mut download = self.client.iter_download(&photo);
-                        
-                                    while let Some(chunk) = download.next().await? {
-                                        bytes.extend(chunk);
-                                    }
-                                    x += 1;
-                                    println!("Loaded {} images", x);
-                                    let img = image::load_from_memory(&bytes)?;
-                                    images.push(PendingImage {
-                                        img,
-                                        msg_id,
-                                        topic_id: Some(topic_id.clone())
-                                    });         
-                                    x += 1;
+                            let img = match image::load_from_memory(&bytes) {
+                                Ok(img) => {img},
+                                Err(e) => {
+                                    println!("Error ocured while loading image from memory: {}", e);
+                                    failed += 1;
+                                    continue;
                                 },
-                                _ => continue
+                            };
+                            
+                            images.push(PendingImage {
+                                img,
+                                msg_id,
+                                topic_id: Some(topic_id.clone())
+                            });         
+
+                        }
+                    }
+
+                    
+                    
+                    println!("Got {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name);
+                    println!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo);
+                }
+                
+            }
+        } 
+        let retries = vec![0, 1, 3, 10];   
+        
+        for delay in retries {
+            
+            if to_retry.is_empty() {
+                break;
+            }
+            if delay > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            }
+            println!("Retrying after {} seconds", delay);
+            
+            let topic_of: HashMap<i32, Option<TopicId>> = to_retry.iter().cloned().collect();
+            let ids: Vec<i32> = to_retry.drain(..).map(|(id, _)| id.clone()).collect();
+            
+            for chunk in ids.chunks(100) {
+                let messages = match self.client.get_messages_by_id(chat.peer_ref.clone(), &chunk).await {
+                    Ok(msgs) => msgs,
+                    Err(e) => {
+                        println!("Failed to get messages by id {}", e);
+                        continue;
+                    }
+                };
+
+                for (id, opt) in chunk.iter().zip(messages) {
+                    let Some(msg) = opt else {
+                        continue;
+                    };
+
+                    let msg_id = MessageId { 
+                        id: msg.id() 
+                    };
+                    
+                    println!("id: {}", msg_id.id);
+                    self.client.pin_message(chat.peer_ref.clone(), msg_id.id).await?;
+                    
+                    let Some(Media::Photo(photo)) = msg.media() else {
+                        continue;
+                    };
+                    println!("{:?}", photo);
+                    let mut download = self.client.iter_download(&photo);
+                    bytes.clear();
+
+                    let mut ok = true;
+                    loop {
+                        match download.next().await {
+                            Ok(Some(ch)) => {
+                                bytes.extend(ch)
+                            },
+                            Ok(None) => {
+                                break;
+                            },
+                            Err(e) => {
+                                println!("Erorr ocured while retrying to load image: {}", e);
+                                to_retry.push((*id, topic_of[id].clone()));
+                                ok = false;
+                                break;
                             }
                         }
                     }
-                    println!("Got {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name);
+
+                    if !ok {
+                        continue;
+                    }
+
+                    let img = match image::load_from_memory(&bytes) {
+                        Ok(img) => img,
+                        Err(e) => {
+                            println!("Failed while retrying to load image: {}", e);
+                            continue;
+                        }
+                    };
+
+                    images.push(PendingImage {
+                        img,
+                        msg_id,
+                        topic_id: topic_of[id].clone()
+                    });     
+                    
                 }
-                println!("Got {} images from topics in {}", images.len(), chat.name);
-                Ok(images)
             }
-        } 
+        }
+        
+        Ok(images)
     }
     pub async fn fetch_page_mtproto(&self, offset_id: i32, peer: &PeerRef, topic_id: &TopicId) -> anyhow::Result<Vec<tl::types::Message>> {
         let messages = self.client.invoke(&tl::functions::messages::Search{
@@ -289,7 +456,7 @@ impl TelegramClient {
                 }
             }, 
             Messages::ChannelMessages(m) => {
-                println!("Got Messages::ChannelMessages");
+                
                 for m in m.messages {
                     match m {
                         tl::enums::Message::Message(msg) => {

@@ -64,7 +64,8 @@ pub enum Request {
     GetChats,
     SetWorkingChats{chats: HashMap<ChatId, Option<HashSet<TopicId>>>, feedback: oneshot::Sender<anyhow::Result<()>>},
     LoadIndexed,
-    IndexChats{feedback: oneshot::Sender<anyhow::Result<()>>},
+    IndexChats{feedback: oneshot::Sender<anyhow::Result<()>>, ids: Vec<ChatId>},
+    UpdateChats{feedback: oneshot::Sender<anyhow::Result<()>>},
     SearchImage{feedback: oneshot::Sender<anyhow::Result<Vec<SearchResult>>>, source: SearchSource, img: UploadedImage},
     GetImages{feedback: oneshot::Sender<anyhow::Result<Vec<LoadedImage>>>, images: Vec<SearchResult>},
     FetchCounters{feedback: oneshot::Sender<anyhow::Result<Vec<Counter>>>, source: Vec<ChatId> },
@@ -167,10 +168,14 @@ impl BackEnd {
                         }.await;
                         feedback.send(result);
                     }, 
-                    Request::IndexChats { feedback } => {
-                        let result = engine.index_chats().await;
+                    Request::IndexChats { feedback, ids} => {
+                        let result = engine.index_chats(ids).await;
                         feedback.send(result);
                     },
+                    Request::UpdateChats{ feedback} => {
+                        let result = engine.update_chats().await;
+                        feedback.send(result);
+                    }
                     Request::InitializeAppData { feedback } => {
                         let result: anyhow::Result<InitializeResponse> = async {
                             engine.restore_environment().await?;
@@ -345,9 +350,14 @@ impl BackEnd {
         self.sender.try_send(Request::SetWorkingChats {feedback: rp_tx, chats: chats})?;
         Ok(Pending { receiver: rx })
     }
-    pub fn index_chats(&self) -> anyhow::Result<Pending<()>> {
+    pub fn index_chats(&self, ids: Vec<ChatId>) -> anyhow::Result<Pending<()>> {
         let (rp_tx, rx) = oneshot::channel();
-        self.sender.try_send(Request::IndexChats{feedback: rp_tx})?;
+        self.sender.try_send(Request::IndexChats{feedback: rp_tx, ids})?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn update_chats(&self) -> anyhow::Result<Pending<()>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::UpdateChats { feedback: rp_tx })?;
         Ok(Pending {receiver: rx })
     }
     pub fn upload_image(&self) -> anyhow::Result<Pending<DecodedImage>> {

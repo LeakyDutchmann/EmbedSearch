@@ -61,7 +61,7 @@ impl MainScreen {
             BackGroundTask::AddingChats(p) => {
                 if let Some(res) = drive(p, || backend.set_working_chats(self.selection.get_selected_chats())) {
                     res?;
-                    self.selection.clear();
+                    
                     self.task = BackGroundTask::Refreshing(None);
                 }
             },
@@ -73,11 +73,18 @@ impl MainScreen {
                 }
             }
             BackGroundTask::Indexing(p) => {
-                if let Some(res) = drive(p, || backend.index_chats()) {
+                if let Some(res) = drive(p, || backend.index_chats(self.selection.get_selected_chats_vec())) {
                     res?;
+                    self.selection.clear();
                     self.task = BackGroundTask::None;
                 }
             },
+            BackGroundTask::UpdatingChats(p) => {
+                if let Some(res) = drive(p, || backend.update_chats()) {
+                    res?;
+                    self.task = BackGroundTask::None;
+                }
+            }
             BackGroundTask::UploadingImage(p) => {
                 if let Some(res) = drive(p, || backend.upload_image()) {
                     let img = res?;

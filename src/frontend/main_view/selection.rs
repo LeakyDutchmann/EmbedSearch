@@ -67,6 +67,14 @@ impl Selection {
         println!("Sending selected chats: {:?}", chats);
         chats
     }
+    pub fn get_selected_chats_vec(&self) -> Vec<ChatId> {
+        let mut chats = Vec::new();
+        for id in self.selected_chats.iter() {
+            chats.push(id.clone());
+        }
+        println!("Sending selected chats: {:?}", chats);
+        chats
+    }
     pub fn clear(&mut self) {
         self.selected_chats.clear();
         self.selected_topics.clear();

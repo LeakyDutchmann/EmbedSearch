@@ -7,6 +7,7 @@ pub enum BackGroundTask {
     AddingChats(Option<Pending<()>>),
     Refreshing(Option<Pending<InitializeResponse>>),
     Indexing(Option<Pending<()>>),
+    UpdatingChats(Option<Pending<()>>),
     UploadingImage(Option<Pending<DecodedImage>>),
     SearchingImage(Option<Pending<Vec<SearchResult>>>),
     FetchingImages(Option<Pending<Vec<LoadedImage>>>),

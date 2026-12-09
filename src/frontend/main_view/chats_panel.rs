@@ -17,7 +17,7 @@ impl MainScreen {
                     .corner_radius(10.0)
                     .inner_margin(10.0)
                     .show(ui, |ui| {     
-                        draw_header(ui, &mut self.modal);
+                        draw_header(ui, &mut self.modal, &mut self.task);
                         ui.add_space(10.0);
                         draw_chats_list(ui, &mut self.task, &self.app_data, &mut self.selection, &mut self.modal);
                     });
@@ -102,13 +102,15 @@ fn draw_chats_list(ui: &mut egui::Ui, task: &mut BackGroundTask, app_data: &AppD
         });
 }
 
-fn draw_header(ui: &mut egui::Ui, modal: &mut UiModal) {
+fn draw_header(ui: &mut egui::Ui, modal: &mut UiModal, task: &mut BackGroundTask) {
     ui.heading("Chats");
     ui.horizontal(|ui| {
         if ui.button("Add chats").clicked() {
             *modal = UiModal::AddChats;
         }
-        ui.button("update");
+        if ui.button("update").clicked() {
+            *task = BackGroundTask::UpdatingChats(None);
+        }
     });
     ui.separator();
 }

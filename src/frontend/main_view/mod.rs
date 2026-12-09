@@ -42,7 +42,7 @@ pub struct MainScreen {
 }
 
 impl MainScreen {
-    pub fn from_init_resp(resp: InitializeResponse) -> Self {
+    pub fn from_init_resp(resp: InitializeResponse, receiver: tokio::sync::mpsc::Receiver<String>) -> Self {
         let app_data = AppData::from_init(resp);
         MainScreen {
             app_data,
@@ -52,7 +52,7 @@ impl MainScreen {
             input: String::new(),
             uploaded_image: None,
             search_results: None,
-            logger: Logger::new(),
+            logger: Logger::new(receiver),
             cache: AppCache::init()
         }
     }
@@ -201,6 +201,8 @@ impl MainScreen {
         Ok(())
     }
     pub fn update(&mut self, backend: &BackEnd, ctx: &egui::Context) {
+        self.logger.pump_events();
+        
         match self.step(backend, ctx) {
             Ok(_) => {
                 

@@ -27,6 +27,7 @@ pub enum Screen {
 pub struct App {
     screen: Screen,
     backend: BackEnd,
+    rx: Option<tokio::sync::mpsc::Receiver<String>>,
 }
 
 impl App {
@@ -35,13 +36,14 @@ impl App {
         // Restore app state using cc.storage (requires the "persistence" feature).
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
         // for e.g. egui::PaintCallback.
-
-        let backend = BackEnd::initialize();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1024);
+        let backend = BackEnd::initialize(tx);
         let screen = Screen::Auth(AuthFlow::init());
             
         Self {
             backend,
             screen,
+            rx: Some(rx),
         }
     }
 }
@@ -51,7 +53,7 @@ impl eframe::App for App {
        match &mut self.screen {
            Screen::Auth(flow) => {
                if let Some(init_response) = flow.update(&mut self.backend) {
-                   self.screen = Screen::Main(MainScreen::from_init_resp(init_response));
+                   self.screen = Screen::Main(MainScreen::from_init_resp(init_response, self.rx.take().unwrap()));
                    return;
                }
                flow.draw(ui);

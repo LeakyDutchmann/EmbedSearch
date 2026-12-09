@@ -93,12 +93,12 @@ impl<T> Pending<T> {
 
 
 impl BackEnd {
-    pub fn initialize() -> Self {
+    pub fn initialize(logger_tx: tokio::sync::mpsc::Sender<String>) -> Self {
         
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Request>(4096);
 
         let task = tokio::spawn(async move {
-            let mut engine = SearchEngine::initialize().await.unwrap();
+            let mut engine = SearchEngine::initialize(logger_tx).await.unwrap();
             
             while let Some(req) = rx.recv().await {
                 match req {
@@ -316,7 +316,7 @@ impl BackEnd {
             }
         });
 
-        BackEnd {sender: tx}
+        BackEnd {sender: tx,}
     }
     pub fn is_authorized(&mut self) -> anyhow::Result<Pending<bool>>{
         let (rp_tx, rx) = tokio::sync::oneshot::channel();

@@ -23,10 +23,11 @@ pub struct SearchEngine {
     database: Database,
     working_chats: HashMap<ChatId, WorkingChat>,
     login_token: Option<LoginToken>,
+    logger_tx: tokio::sync::mpsc::Sender<String>,
 }
 
 impl SearchEngine {
-    pub async fn initialize() -> anyhow::Result<Self>{
+    pub async fn initialize(logger_tx: tokio::sync::mpsc::Sender<String>) -> anyhow::Result<Self>{
         dotenvy::dotenv().ok(); 
         let api_id: i32 = std::env::var("TELEGRAM_API_ID")?.parse()?;
         
@@ -41,7 +42,11 @@ impl SearchEngine {
             working_chats: HashMap::new(),
             database,
             login_token: None,
+            logger_tx,
         })
+    }
+    pub async fn log(&mut self, line: &str) {
+        let _ = self.logger_tx.send(line.to_string()).await;
     }
     pub async fn restore_environment(&mut self) -> anyhow::Result<()>{
         let scopes = self.database.get_indexed_scopes().await?;
@@ -102,7 +107,7 @@ impl SearchEngine {
     }
     pub fn set_working_chats(&mut self, mut chats: Vec<Chat>) {
         while let Some(chat) = chats.pop() {
-            println!("Setting {:?} as wroking chat", chat);
+            self.log(&format!("Setting {:?} as wroking chat", chat));
             if let Some(w_chat) = self.working_chats.get_mut(&chat.chat_id) {
                 match &mut w_chat.contents {
                     ChatContents::Images(_) => {
@@ -149,6 +154,7 @@ impl SearchEngine {
         Ok(())
     }
     pub async fn update_chats(&mut self) -> anyhow::Result<()> {
+        self.log(&format!("Updating chats")).await;
         let ids: Vec<ChatId> = self.working_chats.iter().map(|(k, _)| k.clone()).collect();
         self.index_chats(ids).await?;
         Ok(())

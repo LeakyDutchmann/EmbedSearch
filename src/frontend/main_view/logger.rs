@@ -3,16 +3,23 @@ use super::MainScreen;
 
 pub struct Logger {
     history: Vec<String>,
+    receiver: tokio::sync::mpsc::Receiver<String>,
 }
 
 impl Logger {
-    pub fn new() -> Self {
+    pub fn new(receiver: tokio::sync::mpsc::Receiver<String>) -> Self {
         Logger {
-            history: Vec::new()
+            history: Vec::new(),
+            receiver,
         }
     }
     pub fn log(&mut self, line: &str) {
         self.history.push(line.to_string())
+    }
+    pub fn pump_events(&mut self) {
+        while let Ok(event) = self.receiver.try_recv() {
+            self.log(&event);
+        }
     }
 }
 

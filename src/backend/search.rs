@@ -1,5 +1,12 @@
 use crate::backend::{
-    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, reporter::{BackendEvent, Reporter, fraction}, telegram::TelegramClient, types::{ChatId, DecodedImage, MessageId, TopicId}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
+    self, 
+    database::Database,
+    embedding::{DbIndexedImage, Embedder, IndexedImage},
+    reporter::{BackendEvent, Reporter, fraction}, 
+    telegram::TelegramClient,
+    types::{ChatId, DecodedImage, MessageId, TopicId}, 
+    utils::{app_root, model_path},
+    workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
 };
 
 use anyhow::anyhow;
@@ -27,12 +34,16 @@ pub struct SearchEngine {
 impl SearchEngine {
     pub async fn initialize(logger_tx: tokio::sync::mpsc::Sender<BackendEvent>) -> anyhow::Result<Self>{
         dotenvy::dotenv().ok(); 
-        let api_id: i32 = std::env::var("TELEGRAM_API_ID")?.parse()?;
+
+        let api_id: i32 = std::env::var("TELEGRAM_API_ID").ok()
+            .or(option_env!("TELEGRAM_API_ID").map(String::from))   // compiled in at build time
+            .ok_or_else(|| anyhow!("TELEGRAM_API_ID is not set"))?
+            .parse()?;
         
-        
-        let embedder = backend::embedding::Embedder::initialize("models/model.onnx", logger_tx.clone())?;
-        let telegram_client = TelegramClient::intialize("session/session.db", api_id, logger_tx.clone()).await?;
-        let database = Database::initialize("data/database.db", logger_tx.clone()).await?;
+        let root = app_root()?;
+        let embedder = backend::embedding::Embedder::initialize(model_path(), logger_tx.clone())?;
+        let telegram_client = TelegramClient::intialize(root.join("session/session.db"), api_id, logger_tx.clone()).await?;
+        let database = Database::initialize(root.join("data/database.db"), logger_tx.clone()).await?;
 
         Ok(SearchEngine {
             embedder,
@@ -58,7 +69,11 @@ impl SearchEngine {
     }
     pub async fn request_login_code(&mut self, phone: String) -> anyhow::Result<()> {
         dotenvy::dotenv().ok(); 
-        let api_hash = std::env::var("TELEGRAM_API_HASH")?;
+        
+        let api_hash = std::env::var("TELEGRAM_API_HASH").ok()
+            .or(option_env!("TELEGRAM_API_HASH").map(String::from))   // compiled in at build time
+            .ok_or_else(|| anyhow!("TELEGRAM_API_HASH is not set"))?
+            .parse()?;
 
         let token = self.telegram_client.request_login_code(api_hash, phone).await?;
         self.login_token = Some(token);

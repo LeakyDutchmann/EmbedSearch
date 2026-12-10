@@ -16,6 +16,7 @@ jobs:
         run: |
           mkdir -p models
           curl -L --fail -o models/model.onnx "${{ vars.MODEL_URL }}"
+          ls -lh models/
 
       - name: Build release binary
         env:
@@ -23,16 +24,30 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: cargo build --release
 
+      - name: Locate binary
+        run: |
+          TARGET_DIR=$(cargo metadata --format-version 1 --no-deps \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['target_directory'])")
+          echo "Target dir: $TARGET_DIR"
+          BIN=$(find "$TARGET_DIR" -type f -path "*/release/embed_search" | head -1)
+          if [ -z "$BIN" ]; then
+            echo "Binary not found. Contents of target dir:"
+            find "$TARGET_DIR" -maxdepth 3 | head -50
+            exit 1
+          fi
+          echo "Found binary: $BIN"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+
       - name: Check linked libraries
-        run: otool -L target/release/embed_search
+        run: otool -L "$BIN"
 
       - name: Create .app bundle
         run: |
           APP="dist/EmbedSearch.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/models"
-          cp target/release/embed_search "$APP/Contents/MacOS/"
+          cp "$BIN" "$APP/Contents/MacOS/embed_search"
           cp packaging/Info.plist "$APP/Contents/Info.plist"
-          cp models/model.onnx "$APP/Contents/Resources/models/"
+          cp models/model.onnx "$APP/Contents/Resources/models/model.onnx"
           chmod +x "$APP/Contents/MacOS/embed_search"
           codesign --force --deep --sign - "$APP"
           codesign --verify --verbose "$APP"

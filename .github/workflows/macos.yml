@@ -3,26 +3,46 @@ name: Build macOS
 on:
   workflow_dispatch:
 
-
 jobs:
   build:
     runs-on: macos-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - name: Download model
+        run: |
+          mkdir -p models
+          curl -L --fail -o models/model.onnx "${{ vars.MODEL_URL }}"
 
       - name: Build release binary
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: cargo build --release
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Check linked libraries
+        run: otool -L target/release/embed_search
+
+      - name: Create .app bundle
+        run: |
+          APP="dist/EmbedSearch.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/models"
+          cp target/release/embed_search "$APP/Contents/MacOS/"
+          cp packaging/Info.plist "$APP/Contents/Info.plist"
+          cp models/model.onnx "$APP/Contents/Resources/models/"
+          chmod +x "$APP/Contents/MacOS/embed_search"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP"
+
+      - name: Zip app
+        run: |
+          cd dist
+          ditto -c -k --keepParent EmbedSearch.app ../EmbedSearch-macos.zip
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: embed_search-macos
-          path: target/release/embed_search
+          name: EmbedSearch-macos
+          path: EmbedSearch-macos.zip

@@ -20,16 +20,18 @@ use backend::types::{ChatId, PendingImage, MessageId, TopicId};
 
 use grammers_tl_types::{self as tl, functions::messages};
 use tl::enums::messages::Messages;
+use super::search::Reporter;
 
 
 pub struct TelegramClient {
     pub client: Client,
+    pub reporter: Reporter,
     peers: HashMap<ChatId, PeerRef>
 }
 
 
 impl TelegramClient {
-    pub async fn intialize(session_path: impl AsRef<Path>, telegram_api_id: i32) -> anyhow::Result<Self> {
+    pub async fn intialize(session_path: impl AsRef<Path>, telegram_api_id: i32, logger_tx: tokio::sync::mpsc::Sender<String>) -> anyhow::Result<Self> {
         let session = Arc::new(SqliteSession::open(session_path).await?);
         let pool = SenderPool::new(Arc::clone(&session), telegram_api_id);
         let client = Client::new(pool.handle);
@@ -42,6 +44,9 @@ impl TelegramClient {
         Ok(TelegramClient {
             client,
             peers: HashMap::new(),
+            reporter: Reporter {
+                tx: logger_tx
+            },
         })
     }
     pub async fn request_login_code(&self, api_hash: String, phone: String) -> anyhow::Result<LoginToken> {
@@ -179,7 +184,7 @@ impl TelegramClient {
                                         break;
                                     }
                                     Err(e) => {
-                                        println!("Error ocured while loading message {}", e);
+                                        self.reporter.log(&format!("Error ocured while loading message {}", e)).await;
                                         to_retry.push((msg_id.id.clone(), None));
                                         ok = false;
                                         failed += 1;
@@ -196,7 +201,7 @@ impl TelegramClient {
                             let img = match image::load_from_memory(&bytes) {
                                 Ok(img) => img,
                                 Err(e) => {
-                                    println!("Failed to load image from memory {}", e);
+                                    self.reporter.log(&format!("Failed to load image from memory {}", e)).await;
                                     failed += 1;
                                     continue;
                                 }
@@ -213,20 +218,19 @@ impl TelegramClient {
                             break;
                         }
                         Err(e) => {
-                            println!("Error ocured while iterating over messages: {}", e);
+                            self.reporter.log(&format!("Error ocured while iterating over messages: {}", e)).await;
                             break;
                         }
                     }
                 }
-                println!("Got {} photos from {}", images.len(), chat.name);
-                println!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo);
+                self.reporter.log(&format!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo)).await;
             }, 
             ChatContents::Topics(topics) => {
                 
                 let mut bytes = Vec::new();
 
                 for (topic_id, topic) in topics {
-                    println!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len());
+                    self.reporter.log(&format!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len())).await;
                     let peer = chat.peer_ref;
                     let mut ids = vec![];
                     let mut offset_id = 0;
@@ -235,7 +239,7 @@ impl TelegramClient {
                         let page = match self.fetch_page_mtproto(offset_id, &peer, &topic_id).await {
                             Ok(page) => page,
                             Err(e) => {
-                                println!("Failed to fetch MTPROTO page {}", e);
+                                self.reporter.log(&format!("Failed to fetch MTPROTO page {}", e)).await;
                                 continue;
                             }
                         }; 
@@ -250,13 +254,13 @@ impl TelegramClient {
                     let total = ids.len();
                     ids.retain(|id| !topic.indexed_images.contains_key(&MessageId {id: id.clone()}));
 
-                    println!("All messages inside {}/{}: {total}", chat.name, topic.name);
+                    self.reporter.log(&format!("All messages inside {}/{}: {total}", chat.name, topic.name)).await;
 
                     for chunk in ids.chunks(100) {
                         let messages = match self.client.get_messages_by_id(peer.clone(), &chunk).await {
                             Ok(msgs) => msgs,
                             Err(e) => {
-                                println!("Failed to get messages by id {}", e);
+                                self.reporter.log(&format!("Failed to get messages by id {}", e)).await;
                                 failed += chunk.len();
                                 let mut to_insert = Vec::new();
                                 for id in chunk {
@@ -294,7 +298,7 @@ impl TelegramClient {
                                         break
                                     },
                                     Err(e) => {
-                                       println!("Error ocured while donwloading message {}", e);
+                                       self.reporter.log(&format!("Error ocured while donwloading message {}", e)).await;
                                        to_retry.push((msg.id(), Some(topic_id.clone())));
                                        ok = false;
                                        break;
@@ -310,7 +314,7 @@ impl TelegramClient {
                             let img = match image::load_from_memory(&bytes) {
                                 Ok(img) => {img},
                                 Err(e) => {
-                                    println!("Error ocured while loading image from memory: {}", e);
+                                    self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
                                     failed += 1;
                                     continue;
                                 },
@@ -325,8 +329,8 @@ impl TelegramClient {
                         }
                     }
  
-                    println!("Got {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name);
-                    println!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo);
+                    self.reporter.log(&format!("Indexed {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name)).await;
+                    self.reporter.log(&format!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo)).await;
                 }
                 
             }
@@ -341,7 +345,7 @@ impl TelegramClient {
             if delay > 0 {
                 tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
             }
-            println!("Retrying after {} seconds", delay);
+            self.reporter.log(&format!("Retrying after {} seconds", delay)).await;
             
             let topic_of: HashMap<i32, Option<TopicId>> = to_retry.iter().cloned().collect();
             let ids: Vec<i32> = to_retry.drain(..).map(|(id, _)| id.clone()).collect();
@@ -350,7 +354,7 @@ impl TelegramClient {
                 let messages = match self.client.get_messages_by_id(chat.peer_ref.clone(), &chunk).await {
                     Ok(msgs) => msgs,
                     Err(e) => {
-                        println!("Failed to get messages by id {}", e);
+                        self.reporter.log(&format!("Failed to get messages by id {}", e)).await;
                         continue;
                     }
                 };
@@ -382,7 +386,7 @@ impl TelegramClient {
                                 break;
                             },
                             Err(e) => {
-                                println!("Erorr ocured while retrying to load image: {}", e);
+                                self.reporter.log(&format!("Erorr ocured while retrying to load image: {}", e)).await;
                                 to_retry.push((*id, topic_of[id].clone()));
                                 ok = false;
                                 break;
@@ -397,7 +401,7 @@ impl TelegramClient {
                     let img = match image::load_from_memory(&bytes) {
                         Ok(img) => img,
                         Err(e) => {
-                            println!("Failed while retrying to load image: {}", e);
+                            self.reporter.log(&format!("Failed while retrying to load image: {}", e)).await;
                             continue;
                         }
                     };
@@ -480,7 +484,7 @@ impl TelegramClient {
         }
         Ok(msg_vec)
     }
-    pub async fn download_images(&self, peer_ref: PeerRef, msg_ids: &[MessageId] ) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
+    pub async fn download_images(&mut self, peer_ref: PeerRef, msg_ids: &[MessageId] ) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
         let mut to_retry = Vec::new();
         
         let mut images: HashMap<MessageId, DynamicImage> = HashMap::new();
@@ -513,7 +517,7 @@ impl TelegramClient {
                             },
                             Ok(None) => break,
                             Err(e) => {
-                                println!("Failed to download image: {}", e);
+                                self.reporter.log(&format!("Failed to download image: {}", e)).await;
                                 to_retry.push(id);
                                 ok = false;
                                 break;
@@ -528,7 +532,7 @@ impl TelegramClient {
                     let img = match image::load_from_memory(&bytes) {
                         Ok(img) => img,
                         Err(e) => {
-                            println!("Error ocured while loading image from memory: {}", e);
+                            self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
                             continue;
                         }
                     };
@@ -546,12 +550,12 @@ impl TelegramClient {
             if delay > 0 {
                 tokio::time::sleep(tokio::time::Duration::from_secs(delay)).await;
             }
-            println!("Retrying to get images after {} seconds", delay);
+            self.reporter.log(&format!("Retrying to get images after {} seconds", delay)).await;
             
             let messages = match self.client.get_messages_by_id(peer_ref, &to_retry).await {
                 Ok(msgs) => msgs,
                 Err(e) => {
-                    println!("Failed to get messages by their ids: {}", e);
+                    self.reporter.log(&format!("Failed to get messages by their ids: {}", e)).await;
                     continue;
                 }
             };
@@ -577,7 +581,7 @@ impl TelegramClient {
                         },
                         Ok(None) => break,
                         Err(e) => {
-                            println!("Failed to download image: {}", e);
+                            self.reporter.log(&format!("Failed to download image: {}", e)).await;
                             to_retry.push(id);
                             ok = false;
                             break;
@@ -592,7 +596,7 @@ impl TelegramClient {
                 let img = match image::load_from_memory(&bytes) {
                     Ok(img) => img,
                     Err(e) => {
-                        println!("Error ocured while loading image from memory: {}", e);
+                        self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
                         continue;
                     }
                 };

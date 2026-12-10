@@ -5,7 +5,7 @@ use crate::backend::{
 use anyhow::anyhow;
 use grammers_client::client::LoginToken;
 use image::DynamicImage;
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::format};
 use rfd::AsyncFileDialog;
 
 #[derive(Clone)]
@@ -16,6 +16,15 @@ pub struct SearchResult {
 }
 
 
+pub struct Reporter {
+    pub tx: tokio::sync::mpsc::Sender<String>,
+}
+
+impl Reporter {
+    pub async fn log(&mut self, line: &str) {
+        let _ = self.tx.send(line.to_string()).await;
+    }
+}
 
 pub struct SearchEngine {
     embedder: Embedder,
@@ -23,7 +32,7 @@ pub struct SearchEngine {
     database: Database,
     working_chats: HashMap<ChatId, WorkingChat>,
     login_token: Option<LoginToken>,
-    logger_tx: tokio::sync::mpsc::Sender<String>,
+    reporter: Reporter,
 }
 
 impl SearchEngine {
@@ -33,7 +42,7 @@ impl SearchEngine {
         
         
         let embedder = backend::embedding::Embedder::initialize("models/model.onnx")?;
-        let telegram_client = TelegramClient::intialize("session/session.db", api_id).await?;
+        let telegram_client = TelegramClient::intialize("session/session.db", api_id, logger_tx.clone()).await?;
         let database = Database::initialize("data/database.db").await?;
 
         Ok(SearchEngine {
@@ -42,11 +51,8 @@ impl SearchEngine {
             working_chats: HashMap::new(),
             database,
             login_token: None,
-            logger_tx,
+            reporter: Reporter { tx: logger_tx },
         })
-    }
-    pub async fn log(&mut self, line: &str) {
-        let _ = self.logger_tx.send(line.to_string()).await;
     }
     pub async fn restore_environment(&mut self) -> anyhow::Result<()>{
         let scopes = self.database.get_indexed_scopes().await?;
@@ -107,7 +113,7 @@ impl SearchEngine {
     }
     pub fn set_working_chats(&mut self, mut chats: Vec<Chat>) {
         while let Some(chat) = chats.pop() {
-            self.log(&format!("Setting {:?} as wroking chat", chat));
+            &mut self.reporter.log(&format!("Setting {:?} as wroking chat", chat));
             if let Some(w_chat) = self.working_chats.get_mut(&chat.chat_id) {
                 match &mut w_chat.contents {
                     ChatContents::Images(_) => {
@@ -154,20 +160,26 @@ impl SearchEngine {
         Ok(())
     }
     pub async fn update_chats(&mut self) -> anyhow::Result<()> {
-        self.log(&format!("Updating chats")).await;
+        self.reporter.log(&format!("Updating chats")).await;
         let ids: Vec<ChatId> = self.working_chats.iter().map(|(k, _)| k.clone()).collect();
         self.index_chats(ids).await?;
         Ok(())
     }
     pub async fn index_chats(&mut self, ids: Vec<ChatId>) -> anyhow::Result<()> {
         let start = tokio::time::Instant::now();
+        let mut counter = 0;
         for (chat_id, chat) in &mut self.working_chats {
+            let progress = ((counter as f32 / ids.len() as f32) * 100.0).round();
+            let line = format!("Progress: {}", progress);
+            self.reporter.log(&line).await;
+            self.reporter.log(&format!("Indexing {}", chat.name)).await;
             let start = tokio::time::Instant::now();
             if !ids.contains(&chat_id) {
-                println!("Skipped chat: {}", chat.name);
+                // println!("Skipped chat: {}", chat.name);
                 continue;
             }
             let images = self.telegram_client.get_unindexed_images(chat).await?;
+            self.reporter.log(&format!("Succesfully uploaded {} unindexed images", images.len())).await;
             let raw_indexed = self.embedder.index_images(images)?;
             let mut indexed = Vec::new();
             for raw in raw_indexed {
@@ -194,9 +206,10 @@ impl SearchEngine {
                     }
                 }
             }
-            println!("Finished indexing chat {} in {:?}", chat.name, start.elapsed());
+            counter += 1;
+            self.reporter.log(&format!("Finished indexing chat {} in {:?}", chat.name, start.elapsed())).await;
         }
-        println!("Finished indexing chats in {:?}", start.elapsed());
+        self.reporter.log(&format!("Finished indexing chats in {:?}", start.elapsed())).await;
         Ok(())
     }
     pub fn search_image(&mut self, img: DynamicImage, chat_id: ChatId, topic_id: Option<TopicId>) -> anyhow::Result<Vec<SearchResult>> {
@@ -255,7 +268,7 @@ impl SearchEngine {
         }
         Ok(result)
     }
-    pub async fn get_images(&self, chat_id: ChatId, msg_ids: &[MessageId]) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
+    pub async fn get_images(&mut self, chat_id: ChatId, msg_ids: &[MessageId]) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
         let Some(working_chat) = self.working_chats.get(&chat_id) else { 
             return Err(anyhow!("Failed to upload image. CHAT NOT FOUND"))
         };

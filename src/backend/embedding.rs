@@ -77,14 +77,11 @@ impl Embedder {
 fn preprocess_img(img: DynamicImage) -> Array4<f32>{
 
     let (w, h) = img.dimensions();
-    println!("dimensions: width: {}, height: {}", w, h);
 
     let scale_factor = 224.0 / w.min(h) as f32;
 
     let new_w = (w as f32 * scale_factor).round() as u32;
     let new_h = (h as f32 * scale_factor).round() as u32;
-
-    println!("resizing to: width {} height {}", new_w, new_h);
     
     let img = img.resize_exact(
         new_w,

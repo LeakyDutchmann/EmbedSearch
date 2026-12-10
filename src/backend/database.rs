@@ -4,14 +4,16 @@ use libsql::{Connection, Builder};
 use std::collections::{HashSet, HashMap};
 
 use crate::backend::embedding::DbIndexedImage;
+use crate::backend::reporter::{Reporter, fraction, BackendEvent};
 use crate::backend::types::{ChatId, MessageId, TopicId};
 
 pub struct Database {
-    connection: Connection
+    connection: Connection,
+    reporter: Reporter
 }
 
 impl Database {
-    pub async fn initialize(database_path: impl AsRef<Path> ) -> anyhow::Result<Self> {
+    pub async fn initialize(database_path: impl AsRef<Path>, logger_tx: tokio::sync::mpsc::Sender<BackendEvent> ) -> anyhow::Result<Self> {
         let db = Builder::new_local(database_path).build().await?;
         
         let connection = db.connect()?;
@@ -25,7 +27,10 @@ impl Database {
         );", ()).await?;
         
         Ok(Database {
-            connection
+            connection,
+            reporter: Reporter { 
+                tx: logger_tx
+            },
         })
     }
     pub async fn load_indexed(&self) -> anyhow::Result<Vec<DbIndexedImage>> {
@@ -73,8 +78,24 @@ impl Database {
     pub async fn save_indexed(&mut self, indexed: &Vec<DbIndexedImage>) -> anyhow::Result<()> {
         let trans = self.connection.transaction().await?;
 
-        let mut x = 0;
+        let total = indexed.len();
+        let mut done = 0;
+        let mut last = tokio::time::Instant::now();
+        
         for img in indexed {
+            
+            done += 1;
+            if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                let progress = fraction(done, total);
+                last = tokio::time::Instant::now();
+                self.reporter.log(
+                    BackendEvent::Progress {
+                        progress,
+                        message: format!("Saving indexed images into database: {}/{}", done, total)
+                    }
+                ).await;
+            }
+            
             let bytes: &[u8] = bytemuck::cast_slice(
                 img.embedding.as_ref()
             );
@@ -93,11 +114,9 @@ impl Database {
             trans.execute(
               "INSERT INTO images(msg_id, chat_id, embedding, topic_id) values(?1, ?2, ?3, ?4)",
               params![msg_id, chat_id, bytes, topic_id]
-            ).await?;
-            x += 1;
+            ).await?;     
             
         }
-        println!("Inserted {} into db", x);
         trans.commit().await?;
         Ok(())
     }

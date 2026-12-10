@@ -10,9 +10,11 @@ pub mod results_panel;
 pub mod logger;
 pub mod search_modal;
 
+use crate::backend::reporter::{BackendEvent, fraction};
 use crate::backend::types::{ChatId, TopicId, MessageId};
 use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
 use crate::backend::search::SearchResult;
+use crate::frontend::main_view::logger::Log;
 use crate::frontend::main_view::selection::SearchSource;
 use super::task::drive;
 use super::widgets::draw_avatar_placeholder;
@@ -26,6 +28,7 @@ use upload::UploadedImage;
 use logger::Logger;
 use cache::AppCache;
 use std::collections::HashMap;
+use std::fmt::format;
 
 
 
@@ -42,7 +45,7 @@ pub struct MainScreen {
 }
 
 impl MainScreen {
-    pub fn from_init_resp(resp: InitializeResponse, receiver: tokio::sync::mpsc::Receiver<String>) -> Self {
+    pub fn from_init_resp(resp: InitializeResponse, receiver: tokio::sync::mpsc::Receiver<BackendEvent>) -> Self {
         let app_data = AppData::from_init(resp);
         MainScreen {
             app_data,
@@ -122,9 +125,9 @@ impl MainScreen {
                         }
                     }
                     let line = format!("Got {} results", vec.len());
-                    self.log(&line);
+                    self.log(Log::Log(line));
                     let line = format!("Highest similarity: {}", best);
-                    self.log(&line);
+                    self.log(Log::Log(line));
                     self.search_results = Some(vec);
                     self.task = BackGroundTask::FetchingImages(None);
                 }
@@ -154,8 +157,7 @@ impl MainScreen {
                     self.cache.images.clear();
                     let mut similarities: HashMap<_, _> = images.iter().map(|r| ((r.chat_id.clone(), r.msg_id.clone()), types::Similarity(r.similarity)))
                         .collect();
-                    
-                    for img in vec {
+                    for img in vec { 
                         let id = String::from("Img") + &img.chat_id.id.to_string() + &img.msg_id.id.to_string();
                         let texture = ctx.load_texture(
                             id,
@@ -168,7 +170,6 @@ impl MainScreen {
                         }
                         
                     }
-                    self.log("Fetched images");
                     self.task = BackGroundTask::None;
                 }
             },
@@ -210,7 +211,7 @@ impl MainScreen {
             Err(e) => {
                 println!("Error ocured: {}", e);
                 self.task = BackGroundTask::None;
-                self.log(&e.to_string());
+                self.log(Log::Error(e.to_string()));
             }
         }
     }
@@ -233,7 +234,7 @@ impl MainScreen {
         self.draw_uploader(ui);
        
     }
-    pub fn log(&mut self, line: &str) {
-        self.logger.log(line);
+    pub fn log(&mut self, log: Log) {
+        self.logger.log(log);
     }
 }

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use backend::search::{SearchEngine, SearchResult};
 use crate::backend;
+use crate::backend::reporter::BackendEvent;
 use crate::frontend::main_view::selection::SearchSource;
 use crate::frontend::main_view::types::LoadedImage;
 use crate::frontend::main_view::upload::UploadedImage;
@@ -93,7 +94,7 @@ impl<T> Pending<T> {
 
 
 impl BackEnd {
-    pub fn initialize(logger_tx: tokio::sync::mpsc::Sender<String>) -> Self {
+    pub fn initialize(logger_tx: tokio::sync::mpsc::Sender<BackendEvent>) -> Self {
         
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Request>(4096);
 
@@ -237,7 +238,7 @@ impl BackEnd {
                             let img = image::DynamicImage::ImageRgba8(
                                 rgb
                             );
-                            let res = engine.search_image(img, chat_id, topic_id);
+                            let res = engine.search_image(img, chat_id, topic_id).await;
 
                             res
                         }.await;

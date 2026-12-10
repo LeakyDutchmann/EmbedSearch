@@ -1,6 +1,6 @@
 
 use anyhow::anyhow;
-use crate::backend::{self, workingchat::{ChatContents, Topic}};
+use crate::backend::{self, reporter::BackendEvent, workingchat::{ChatContents, Topic}};
 use grammers_client::{Client, media::Media};
 use grammers_session::storages::SqliteSession;
 use grammers_mtsender::SenderPool;
@@ -20,7 +20,7 @@ use backend::types::{ChatId, PendingImage, MessageId, TopicId};
 
 use grammers_tl_types::{self as tl, functions::messages};
 use tl::enums::messages::Messages;
-use super::search::Reporter;
+use backend::reporter::{Reporter, fraction};
 
 
 pub struct TelegramClient {
@@ -31,7 +31,7 @@ pub struct TelegramClient {
 
 
 impl TelegramClient {
-    pub async fn intialize(session_path: impl AsRef<Path>, telegram_api_id: i32, logger_tx: tokio::sync::mpsc::Sender<String>) -> anyhow::Result<Self> {
+    pub async fn intialize(session_path: impl AsRef<Path>, telegram_api_id: i32, logger_tx: tokio::sync::mpsc::Sender<BackendEvent>) -> anyhow::Result<Self> {
         let session = Arc::new(SqliteSession::open(session_path).await?);
         let pool = SenderPool::new(Arc::clone(&session), telegram_api_id);
         let client = Client::new(pool.handle);
@@ -153,96 +153,143 @@ impl TelegramClient {
         let mut images = Vec::new();
         let mut bytes = Vec::new();
         let (mut missing, mut not_photo, mut failed) = (0, 0, 0);
-        
         match &chat.contents {
             ChatContents::Images(indexed_images) => {
                 let mut messages = self.client.iter_messages(chat.peer_ref);
+                let total = messages.total().await?;
+                let mut last = tokio::time::Instant::now();
+                let mut photos = Vec::new();
+                let mut scanned = 0usize;
                 
                 loop {
+                    if scanned == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                        last = tokio::time::Instant::now();
+                        let progress = fraction(scanned, total);
+                        self.reporter.log(
+                            BackendEvent::Progress {
+                                progress,
+                                message: format!("Scanning {}: found {} photos", chat.name, photos.len()) 
+                            }
+                        ).await;
+                    }
+                    
                     match messages.next().await {
-                        Ok(Some(msg)) => {
-                            let Some(Media::Photo(photo)) = msg.media() else {
-                                continue 
-                            };
-
-                            let msg_id = MessageId{id: msg.id()};
-                            
-                            if indexed_images.contains_key(&msg_id) {
-                                continue;
-                            }
-                            
-                            let mut download = self.client.iter_download(&photo);
-                            bytes.clear();
-                            let mut ok = true;
-                            
-                            loop {
-                                match download.next().await {
-                                    Ok(Some(ch)) => {
-                                        bytes.extend(ch);
-                                    },
-                                    Ok(None) => {
-                                        break;
-                                    }
-                                    Err(e) => {
-                                        self.reporter.log(&format!("Error ocured while loading message {}", e)).await;
-                                        to_retry.push((msg_id.id.clone(), None));
-                                        ok = false;
-                                        failed += 1;
-                                        break
-                                    }
-                                }
-                            }
-
-                            if !ok {
-                                failed += 1;
-                                continue;
-                            }
-
-                            let img = match image::load_from_memory(&bytes) {
-                                Ok(img) => img,
-                                Err(e) => {
-                                    self.reporter.log(&format!("Failed to load image from memory {}", e)).await;
-                                    failed += 1;
-                                    continue;
-                                }
-                            };
-                            
-                            images.push(PendingImage {
-                                img,
-                                msg_id,
-                                topic_id: None,
-                            });     
-                        },
-                        
-                        Ok(None) => {
-                            break;
-                        }
-                        Err(e) => {
-                            self.reporter.log(&format!("Error ocured while iterating over messages: {}", e)).await;
-                            break;
-                        }
+                         Ok(Some(msg)) => {
+                             scanned += 1;
+                             let Some(Media::Photo(photo)) = msg.media() else {
+                                 continue 
+                             };  
+                             let msg_id = MessageId{id: msg.id()};
+                             if indexed_images.contains_key(&msg_id) {
+                                 continue;
+                             }
+                             photos.push((msg_id, photo));
+                         },
+                         Ok(None) => {
+                             break;
+                         }
+                         Err(e) => {
+                             self.reporter.log(BackendEvent::Error(format!("Error occured while iterating over messages: {}", e))).await;
+                             break;
+                         }
                     }
                 }
-                self.reporter.log(&format!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo)).await;
+                let mut last = tokio::time::Instant::now();
+                let total = photos.len();
+                let mut done = 0;
+                for (msg_id, photo) in photos.into_iter() {
+                    done += 1;
+                    if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                        let progress = fraction(done, total);
+                        self.reporter.log(BackendEvent::Progress {
+                            progress, message: format!("Downloading: {}/{}", done, total)
+                        }).await;
+                        last = tokio::time::Instant::now();
+                    }
+                    let mut download = self.client.iter_download(&photo);
+                    bytes.clear();
+                    let mut ok = true;
+                    
+                    loop {
+                        match download.next().await {
+                            Ok(Some(ch)) => {
+                                bytes.extend(ch);
+                            },
+                            Ok(None) => {
+                                break;
+                            }
+                            Err(e) => {
+                                self.reporter.log(BackendEvent::Error(format!("Error occured while loading message {}", e))).await;
+                                to_retry.push((msg_id.id.clone(), None));
+                                ok = false;
+                                failed += 1;
+                                break
+                            }
+                        }
+                    }
+
+                    if !ok {
+                        continue;
+                    }
+
+                    let img = match image::load_from_memory(&bytes) {
+                        Ok(img) => img,
+                        Err(e) => {
+                            self.reporter.log(BackendEvent::Error(format!("Failed to load image from memory {}", e))).await;
+                            failed += 1;
+                            continue;
+                        }
+                    };
+                    
+                    images.push(PendingImage {
+                        img,
+                        msg_id,
+                        topic_id: None,
+                    });
+                }
+                self.reporter.log(BackendEvent::Log(format!("Found {} new photos", images.len()))).await;
             }, 
             ChatContents::Topics(topics) => {
                 
                 let mut bytes = Vec::new();
 
                 for (topic_id, topic) in topics {
-                    self.reporter.log(&format!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len())).await;
+                    missing = 0;
+                    failed = 0;
+                    not_photo = 0;
+
+                    let before = images.len();
+                    
+                    self.reporter.log(BackendEvent::Log(format!("Topic {}: {} already indexed", topic.name, topic.indexed_images.len()))).await;
                     let peer = chat.peer_ref;
                     let mut ids = vec![];
                     let mut offset_id = 0;
-                    
+
+                    let mut total = 0;
+                    let mut done = 0;
+                    let mut attempt = 0;
+
                     loop {
-                        let page = match self.fetch_page_mtproto(offset_id, &peer, &topic_id).await {
+                        let (page, new_total) = match self.fetch_page_mtproto(offset_id, &peer, &topic_id).await {
                             Ok(page) => page,
                             Err(e) => {
-                                self.reporter.log(&format!("Failed to fetch MTPROTO page {}", e)).await;
+                                self.reporter.log(BackendEvent::Error(format!("Failed to fetch MTPROTO page {}", e))).await;
+                                attempt += 1;
+                                if attempt >= 3 {
+                                    self.reporter.log(BackendEvent::Error(format!("Giving up on topic {}: scan incomplete", topic.name))).await;
+                                    break;
+                                }
+                                tokio::time::sleep(tokio::time::Duration::from_secs(attempt)).await;
                                 continue;
                             }
                         }; 
+                        
+                        done += page.len();
+                        
+                        if total != new_total {
+                            total = new_total
+                        }
+                        
                         for msg in page.iter() {
                             ids.push(msg.id);
                         }
@@ -250,28 +297,55 @@ impl TelegramClient {
                             break;
                         };
                         offset_id = new_offset;
+                        
+                        let progress = fraction(done, total as usize);
+                        self.reporter.log(BackendEvent::Progress {
+                            progress, message: format!("Fetching messages: {}/{}", done, total )
+                        }).await;
+                        
                     }
+
+                    
                     let total = ids.len();
                     ids.retain(|id| !topic.indexed_images.contains_key(&MessageId {id: id.clone()}));
 
-                    self.reporter.log(&format!("All messages inside {}/{}: {total}", chat.name, topic.name)).await;
+                    self.reporter.log(BackendEvent::Log(format!("All messages inside {}/{}: {total}", chat.name, topic.name))).await;
 
+                    let total = ids.len();
+                    let mut done = 0;
+                    let mut last = tokio::time::Instant::now();
+                    
+                    self.reporter.log(BackendEvent::Progress {
+                        progress: 0.01,
+                        message: format!("Downloading images: {}/{}", 0, total) 
+                    }).await;
+                    
                     for chunk in ids.chunks(100) {
                         let messages = match self.client.get_messages_by_id(peer.clone(), &chunk).await {
                             Ok(msgs) => msgs,
                             Err(e) => {
-                                self.reporter.log(&format!("Failed to get messages by id {}", e)).await;
+                                self.reporter.log(BackendEvent::Error(format!("Failed to get messages by id {}", e))).await;
                                 failed += chunk.len();
                                 let mut to_insert = Vec::new();
                                 for id in chunk {
                                     to_insert.push((id.clone(), Some(topic_id.clone())));
                                 }
                                 to_retry.extend(to_insert);
+                                done += chunk.len();
                                 continue;
                             }
                         };
 
                         for (id, opt) in chunk.iter().zip(messages) {
+                            done += 1;
+                            if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                                let progress = fraction(done, total);
+                                self.reporter.log(BackendEvent::Progress {
+                                    progress, message: format!("Downloading images: {}/{}", done, total) 
+                                }).await;
+                                last = tokio::time::Instant::now();
+                            }
+                                
                             let Some(msg) = opt else {
                                 missing += 1;
                                 continue;
@@ -298,7 +372,7 @@ impl TelegramClient {
                                         break
                                     },
                                     Err(e) => {
-                                       self.reporter.log(&format!("Error ocured while donwloading message {}", e)).await;
+                                       self.reporter.log(BackendEvent::Error(format!("Error occured while downloading message {}", e))).await;
                                        to_retry.push((msg.id(), Some(topic_id.clone())));
                                        ok = false;
                                        break;
@@ -314,7 +388,7 @@ impl TelegramClient {
                             let img = match image::load_from_memory(&bytes) {
                                 Ok(img) => {img},
                                 Err(e) => {
-                                    self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
+                                    self.reporter.log(BackendEvent::Error(format!("Error occured while loading image from memory: {}", e))).await;
                                     failed += 1;
                                     continue;
                                 },
@@ -324,20 +398,20 @@ impl TelegramClient {
                                 img,
                                 msg_id,
                                 topic_id: Some(topic_id.clone())
-                            });         
-
+                            });     
                         }
                     }
- 
-                    self.reporter.log(&format!("Indexed {} images from topic {}", images.len(), chat.name.clone() + "/" + &topic.name)).await;
-                    self.reporter.log(&format!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo)).await;
+
+                    let indexed = images.len() - before;
+                    self.reporter.log(BackendEvent::Log(format!("Indexed {} images from topic {}", indexed, chat.name.clone() + "/" + &topic.name))).await;
+                    self.reporter.log(BackendEvent::Error(format!("Missing: {}, failed: {}, Not photo: {}", missing, failed, not_photo))).await;
                 }
                 
             }
         } 
         let retries = vec![0, 1, 3, 10];   
         
-        for delay in retries {
+        for (i, delay) in retries.into_iter().enumerate() {
             
             if to_retry.is_empty() {
                 break;
@@ -345,34 +419,53 @@ impl TelegramClient {
             if delay > 0 {
                 tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
             }
-            self.reporter.log(&format!("Retrying after {} seconds", delay)).await;
+            self.reporter.log(BackendEvent::Log(format!("Retrying to download {} images (attempt: {})", to_retry.len(), i + 1))).await;
             
             let topic_of: HashMap<i32, Option<TopicId>> = to_retry.iter().cloned().collect();
             let ids: Vec<i32> = to_retry.drain(..).map(|(id, _)| id.clone()).collect();
-            
+
+            let total = ids.len();
+            let mut last = tokio::time::Instant::now();
+            let mut done = 0;
+            self.reporter.log(BackendEvent::Progress { 
+                progress: 0.01,
+                message: format!("Retrying to download images: {}/{}", done, total), 
+            }).await; 
             for chunk in ids.chunks(100) {
                 let messages = match self.client.get_messages_by_id(chat.peer_ref.clone(), &chunk).await {
                     Ok(msgs) => msgs,
                     Err(e) => {
-                        self.reporter.log(&format!("Failed to get messages by id {}", e)).await;
+                        to_retry.extend(chunk.iter().map(|id| (*id, topic_of[id].clone())));
+                        done += chunk.len();
+                        self.reporter.log(BackendEvent::Error(format!("Failed to get messages by id {}", e))).await;
                         continue;
                     }
                 };
 
                 for (id, opt) in chunk.iter().zip(messages) {
+                    done += 1;
+                    
+                    if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                        last = tokio::time::Instant::now();
+                        let progress = fraction(done, total);
+                        self.reporter.log(BackendEvent::Progress { 
+                            progress,
+                            message: format!("Retrying to download images: {}/{}", done, total)
+                        }).await;
+                    }
+                    
                     let Some(msg) = opt else {
                         continue;
-                    };
+                    }; 
 
                     let msg_id = MessageId { 
                         id: msg.id() 
                     };
                     
-                    self.client.pin_message(chat.peer_ref.clone(), msg_id.id).await?;
-                    
                     let Some(Media::Photo(photo)) = msg.media() else {
                         continue;
                     };
+                    
                     let mut download = self.client.iter_download(&photo);
                     bytes.clear();
 
@@ -386,7 +479,7 @@ impl TelegramClient {
                                 break;
                             },
                             Err(e) => {
-                                self.reporter.log(&format!("Erorr ocured while retrying to load image: {}", e)).await;
+                                self.reporter.log(BackendEvent::Error(format!("Erorr occured while retrying to load image: {}", e))).await;
                                 to_retry.push((*id, topic_of[id].clone()));
                                 ok = false;
                                 break;
@@ -401,7 +494,8 @@ impl TelegramClient {
                     let img = match image::load_from_memory(&bytes) {
                         Ok(img) => img,
                         Err(e) => {
-                            self.reporter.log(&format!("Failed while retrying to load image: {}", e)).await;
+                            failed += 1;
+                            self.reporter.log(BackendEvent::Error(format!("Failed while retrying to load image: {}", e))).await;
                             continue;
                         }
                     };
@@ -411,14 +505,18 @@ impl TelegramClient {
                         msg_id,
                         topic_id: topic_of[id].clone()
                     });     
-                    
+                   
                 }
             }
         }
         
+        if !to_retry.is_empty() {
+            self.reporter.log(BackendEvent::Error(format!("Gave up retrying on {} messages", to_retry.len()))).await;
+        }
+        
         Ok(images)
     }
-    pub async fn fetch_page_mtproto(&self, offset_id: i32, peer: &PeerRef, topic_id: &TopicId) -> anyhow::Result<Vec<tl::types::Message>> {
+    pub async fn fetch_page_mtproto(&self, offset_id: i32, peer: &PeerRef, topic_id: &TopicId) -> anyhow::Result<(Vec<tl::types::Message>, i32)> {
         let messages = self.client.invoke(&tl::functions::messages::Search{
             q: String::new(),
             peer: peer.into(),
@@ -438,6 +536,7 @@ impl TelegramClient {
         }).await?;
         
         let mut msg_vec = vec![];
+        let mut total = 0;
         match messages {
             Messages::Messages(m) => {
                 println!("Got Messages::Messages");
@@ -453,7 +552,7 @@ impl TelegramClient {
                 }
             }, 
             Messages::ChannelMessages(m) => {
-                
+                total = m.count;
                 for m in m.messages {
                     match m {
                         tl::enums::Message::Message(msg) => {
@@ -470,6 +569,7 @@ impl TelegramClient {
             },
             Messages::Slice(m) => {
                 println!("Got slice with {} messages", m.count);
+                total = m.count;
                 for m in m.messages {
                     match m {
                         tl::enums::Message::Message(msg) => {
@@ -482,22 +582,45 @@ impl TelegramClient {
                 }
             }
         }
-        Ok(msg_vec)
+        Ok((msg_vec, total))
     }
     pub async fn download_images(&mut self, peer_ref: PeerRef, msg_ids: &[MessageId] ) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
         let mut to_retry = Vec::new();
         
         let mut images: HashMap<MessageId, DynamicImage> = HashMap::new();
         let message_ids: Vec<i32> = msg_ids.iter().map(|s| s.id).collect();
-
+        
         let messages = self.client.get_messages_by_id(peer_ref, &message_ids).await?;
-
-        let messages: Vec<grammers_client::message::Message> = messages.into_iter().filter(|m| m.is_some()).map(|m| m.unwrap()).collect();
+        
+        self.reporter.log(BackendEvent::Progress {
+            progress: 0.0,
+            message: format!("Downloading images.."),
+        }).await;
+        
         let count = message_ids.len() - messages.len();
-        println!("Lost {} messages", count);
 
         let mut bytes: Vec<u8> = Vec::new();
-        for msg in messages {
+
+        let mut done = 0;
+        let total = msg_ids.len();
+        let mut last = tokio::time::Instant::now();
+        let mut missing = 0;
+        for opt in messages {
+            done += 1;
+            if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                let progress = fraction(done, total);
+                last = tokio::time::Instant::now();
+                self.reporter.log(BackendEvent::Progress {
+                    progress, 
+                    message: format!("Downloading images: {}/{}", done, total) 
+                }).await;
+            }
+            
+            let Some(msg) = opt else {
+                missing += 1;
+                continue;
+            };
+            
             let Some(media) = msg.media() else {
                 continue;
             };
@@ -517,7 +640,7 @@ impl TelegramClient {
                             },
                             Ok(None) => break,
                             Err(e) => {
-                                self.reporter.log(&format!("Failed to download image: {}", e)).await;
+                                self.reporter.log(BackendEvent::Error(format!("Failed to download image: {}", e))).await;
                                 to_retry.push(id);
                                 ok = false;
                                 break;
@@ -532,11 +655,10 @@ impl TelegramClient {
                     let img = match image::load_from_memory(&bytes) {
                         Ok(img) => img,
                         Err(e) => {
-                            self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
+                            self.reporter.log(BackendEvent::Error(format!("Error ocured while loading image from memory: {}", e))).await;
                             continue;
                         }
                     };
-                    
                     images.insert(MessageId { id }, img);
                 },
                 _ => {
@@ -547,23 +669,45 @@ impl TelegramClient {
         
         let attempts = vec![0, 1, 3, 10];
         for delay in attempts {
+            
+            if to_retry.is_empty() {
+                break;
+            }
             if delay > 0 {
                 tokio::time::sleep(tokio::time::Duration::from_secs(delay)).await;
             }
-            self.reporter.log(&format!("Retrying to get images after {} seconds", delay)).await;
-            
-            let messages = match self.client.get_messages_by_id(peer_ref, &to_retry).await {
+            self.reporter.log(BackendEvent::Log(format!("Retrying to download {} images after {} seconds delay", to_retry.len(), delay))).await;
+
+            let ids: Vec<i32> = to_retry.drain(..).collect();
+            let total = ids.len();
+            let messages = match self.client.get_messages_by_id(peer_ref, &ids).await {
                 Ok(msgs) => msgs,
                 Err(e) => {
-                    self.reporter.log(&format!("Failed to get messages by their ids: {}", e)).await;
+                    self.reporter.log(BackendEvent::Error(format!("Failed to get messages by their ids: {}", e))).await;
+                    to_retry = ids;
                     continue;
                 }
             };
-
-            let messages: Vec<grammers_client::message::Message> = messages.into_iter().filter(|m| m.is_some()).map(|m| m.unwrap()).collect();
             
             let mut bytes: Vec<u8> = Vec::new();
-            for msg in messages {
+            let mut done = 0;
+            
+            for opt in messages {
+                done += 1;
+                if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                    let progress = fraction(done, total);
+                    last = tokio::time::Instant::now();
+                    self.reporter.log(BackendEvent::Progress {
+                        progress, 
+                        message: format!("Retrying to download images: {}/{}", done, total) 
+                    }).await;
+                }
+
+                let Some(msg) = opt else {
+                    missing += 1;
+                    continue;
+                };
+                
                 let Some(Media::Photo(photo)) = msg.media() else {
                     continue;
                 };
@@ -581,7 +725,7 @@ impl TelegramClient {
                         },
                         Ok(None) => break,
                         Err(e) => {
-                            self.reporter.log(&format!("Failed to download image: {}", e)).await;
+                            self.reporter.log(BackendEvent::Error(format!("Failed to download image: {}", e))).await;
                             to_retry.push(id);
                             ok = false;
                             break;
@@ -596,7 +740,7 @@ impl TelegramClient {
                 let img = match image::load_from_memory(&bytes) {
                     Ok(img) => img,
                     Err(e) => {
-                        self.reporter.log(&format!("Error ocured while loading image from memory: {}", e)).await;
+                        self.reporter.log(BackendEvent::Error(format!("Error occurred while loading image from memory: {}", e))).await;
                         continue;
                     }
                 };
@@ -604,6 +748,7 @@ impl TelegramClient {
                 images.insert(MessageId { id }, img);
             }
         }
+        self.reporter.log(BackendEvent::Log(format!("Missing images: {}", missing))).await;
         Ok(images)
     }
     pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<i32> {

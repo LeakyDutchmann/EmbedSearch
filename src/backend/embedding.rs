@@ -4,6 +4,7 @@ use ort::value::Tensor;
 use std::path::Path;
 
 use crate::backend::types::{ChatId, MessageId, PendingImage, TopicId};
+use crate::backend::reporter::{Reporter, BackendEvent, fraction};
 
 pub struct IndexedImage {
     pub embedding: Box<[f32]>,
@@ -24,31 +25,51 @@ pub struct RawIndexedImage {
 
 pub struct Embedder {
     pub session: ort::session::Session, 
+    pub reporter: Reporter,
 }           
 
 impl Embedder {
-    pub fn initialize(model_path: impl AsRef<Path>) -> anyhow::Result<Self> {
+    pub fn initialize(model_path: impl AsRef<Path>, logger_tx: tokio::sync::mpsc::Sender<BackendEvent>) -> anyhow::Result<Self> {
         let env = ort::init()
             .with_name("EmbedSearch")
             .build()?;
         let session = ort::session::Session::builder(&env)?.commit_from_file(model_path)?;
     
         Ok(Embedder {
-            session
+            session,
+            reporter: Reporter {
+                tx: logger_tx
+            }
         })
     }
-    pub fn index_images(&mut self, pending: Vec<PendingImage>) -> anyhow::Result<Vec<RawIndexedImage>> {
+    pub async fn index_images(&mut self, pending: Vec<PendingImage>) -> anyhow::Result<Vec<RawIndexedImage>> {
         let mut embeds: Vec<RawIndexedImage> = Vec::new();
-        let mut x = 0;
+        
+        let total = pending.len();
+        let mut done = 0;
+        let mut last = tokio::time::Instant::now();
+        
         for image in pending {
-            let Ok(embedding) = self.create_embedding(image.img) else {continue};
+            
+            done += 1;
+            if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                let progress = fraction(done, total);
+                self.reporter.log(BackendEvent::Progress {
+                    progress,
+                    message: format!("Indexing images: {}/{}", done, total) 
+                }).await;
+                last = tokio::time::Instant::now();
+            }
+                  
+            let Ok(embedding) = self.create_embedding(image.img) else {
+                self.reporter.log(BackendEvent::Error(format!("Failed to create embedding"))).await;
+                continue
+            };
             embeds.push(RawIndexedImage {
                 embedding,
                 msg_id: image.msg_id,
                 topic_id: image.topic_id,
             });
-            x += 1;
-            println!("Indexed {}", x);
         }
 
         Ok(embeds)

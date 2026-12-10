@@ -1,5 +1,5 @@
 use crate::backend::{
-    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, telegram::TelegramClient, types::{ChatId, DecodedImage, MessageId, TopicId}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic}
+    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, reporter::{BackendEvent, Reporter, fraction}, telegram::TelegramClient, types::{ChatId, DecodedImage, MessageId, TopicId}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
 };
 
 use anyhow::anyhow;
@@ -15,17 +15,6 @@ pub struct SearchResult {
     pub similarity: f32,
 }
 
-
-pub struct Reporter {
-    pub tx: tokio::sync::mpsc::Sender<String>,
-}
-
-impl Reporter {
-    pub async fn log(&mut self, line: &str) {
-        let _ = self.tx.send(line.to_string()).await;
-    }
-}
-
 pub struct SearchEngine {
     embedder: Embedder,
     telegram_client: TelegramClient,
@@ -36,14 +25,14 @@ pub struct SearchEngine {
 }
 
 impl SearchEngine {
-    pub async fn initialize(logger_tx: tokio::sync::mpsc::Sender<String>) -> anyhow::Result<Self>{
+    pub async fn initialize(logger_tx: tokio::sync::mpsc::Sender<BackendEvent>) -> anyhow::Result<Self>{
         dotenvy::dotenv().ok(); 
         let api_id: i32 = std::env::var("TELEGRAM_API_ID")?.parse()?;
         
         
-        let embedder = backend::embedding::Embedder::initialize("models/model.onnx")?;
+        let embedder = backend::embedding::Embedder::initialize("models/model.onnx", logger_tx.clone())?;
         let telegram_client = TelegramClient::intialize("session/session.db", api_id, logger_tx.clone()).await?;
-        let database = Database::initialize("data/database.db").await?;
+        let database = Database::initialize("data/database.db", logger_tx.clone()).await?;
 
         Ok(SearchEngine {
             embedder,
@@ -113,7 +102,6 @@ impl SearchEngine {
     }
     pub fn set_working_chats(&mut self, mut chats: Vec<Chat>) {
         while let Some(chat) = chats.pop() {
-            &mut self.reporter.log(&format!("Setting {:?} as wroking chat", chat));
             if let Some(w_chat) = self.working_chats.get_mut(&chat.chat_id) {
                 match &mut w_chat.contents {
                     ChatContents::Images(_) => {
@@ -160,27 +148,24 @@ impl SearchEngine {
         Ok(())
     }
     pub async fn update_chats(&mut self) -> anyhow::Result<()> {
-        self.reporter.log(&format!("Updating chats")).await;
+        self.reporter.log(BackendEvent::Log(format!("Updating chats"))).await;
         let ids: Vec<ChatId> = self.working_chats.iter().map(|(k, _)| k.clone()).collect();
         self.index_chats(ids).await?;
         Ok(())
     }
     pub async fn index_chats(&mut self, ids: Vec<ChatId>) -> anyhow::Result<()> {
+        self.reporter.log(BackendEvent::Started).await;
         let start = tokio::time::Instant::now();
-        let mut counter = 0;
         for (chat_id, chat) in &mut self.working_chats {
-            let progress = ((counter as f32 / ids.len() as f32) * 100.0).round();
-            let line = format!("Progress: {}", progress);
-            self.reporter.log(&line).await;
-            self.reporter.log(&format!("Indexing {}", chat.name)).await;
+            self.reporter.log(BackendEvent::Log(format!("Indexing {}", chat.name))).await;
             let start = tokio::time::Instant::now();
             if !ids.contains(&chat_id) {
                 // println!("Skipped chat: {}", chat.name);
                 continue;
             }
             let images = self.telegram_client.get_unindexed_images(chat).await?;
-            self.reporter.log(&format!("Succesfully uploaded {} unindexed images", images.len())).await;
-            let raw_indexed = self.embedder.index_images(images)?;
+            self.reporter.log(BackendEvent::Log(format!("Succesfully uploaded {} unindexed images", images.len()))).await;
+            let raw_indexed = self.embedder.index_images(images).await?;
             let mut indexed = Vec::new();
             for raw in raw_indexed {
                 indexed.push( DbIndexedImage {
@@ -206,24 +191,39 @@ impl SearchEngine {
                     }
                 }
             }
-            counter += 1;
-            self.reporter.log(&format!("Finished indexing chat {} in {:?}", chat.name, start.elapsed())).await;
+
+            self.reporter.log(BackendEvent::Log(format!("Finished indexing chat {} in {:?}", chat.name, start.elapsed()))).await;
         }
-        self.reporter.log(&format!("Finished indexing chats in {:?}", start.elapsed())).await;
+        self.reporter.log(BackendEvent::Log(format!("Finished whole indexing in {:?}", start.elapsed()))).await;
+        self.reporter.log(BackendEvent::Finished).await;
         Ok(())
     }
-    pub fn search_image(&mut self, img: DynamicImage, chat_id: ChatId, topic_id: Option<TopicId>) -> anyhow::Result<Vec<SearchResult>> {
+    pub async fn search_image(&mut self, img: DynamicImage, chat_id: ChatId, topic_id: Option<TopicId>) -> anyhow::Result<Vec<SearchResult>> {
+        self.reporter.log(BackendEvent::Started).await;
         let embeddding = self.embedder.create_embedding(img)?;
-
+        
         let Some(working_chat) = self.working_chats.get(&chat_id) else {
             return Err(anyhow!("Failed to search image: CHAT NOT FOUND"))
         };
         
         let mut result = Vec::new();
-
+        let mut last = tokio::time::Instant::now();
+        
         match &working_chat.contents {
             ChatContents::Images(indexed_images) => {
+                let mut done = 0;
+                let mut total = indexed_images.len();
+                
                 for (msg_id, indexed) in indexed_images {
+                    done += 1;
+                    if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                        let progress = fraction(done, total);
+                        last = tokio::time::Instant::now();
+                        self.reporter.log(BackendEvent::Progress {
+                            progress, 
+                            message: format!("Comparing images: {}/{}", done, total) 
+                        }).await;
+                    }
                     let similarity = cosine_similarity(&embeddding, &indexed.embedding);
                     result.push(SearchResult {
                         chat_id: chat_id.clone(),
@@ -247,7 +247,21 @@ impl SearchEngine {
                     return Err(anyhow::anyhow!("Forum topic not found"));
                 };
                 if let Some(topic) = topics.get(&t_id) {
+                    let mut done = 0;
+                    let total = topic.indexed_images.len();
+                    
                     for (msg_id, indexed) in &topic.indexed_images {
+                        
+                        done += 1;
+                        if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
+                            let progress = fraction(done, total);
+                            last = tokio::time::Instant::now();
+                            self.reporter.log(BackendEvent::Progress {
+                                progress, 
+                                message: format!("Comparing images: {}/{}", done, total) 
+                            }).await;
+                        }
+                        
                         let similarity = cosine_similarity(&embeddding, &indexed.embedding);
                         result.push(SearchResult {
                             chat_id: chat_id.clone(),
@@ -266,14 +280,16 @@ impl SearchEngine {
                 }
             }
         }
+        self.reporter.log(BackendEvent::Finished).await;
         Ok(result)
     }
     pub async fn get_images(&mut self, chat_id: ChatId, msg_ids: &[MessageId]) -> anyhow::Result<HashMap<MessageId, DynamicImage>> {
         let Some(working_chat) = self.working_chats.get(&chat_id) else { 
             return Err(anyhow!("Failed to upload image. CHAT NOT FOUND"))
         };
-        
+        self.reporter.log(BackendEvent::Started).await;
         let images = self.telegram_client.download_images(working_chat.peer_ref.clone(), msg_ids).await?;
+        self.reporter.log(BackendEvent::Finished).await;
         Ok(images)
     }
     ///This function returns raw rgba image, so then GUI converts it then into Egui's format

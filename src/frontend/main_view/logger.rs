@@ -1,24 +1,70 @@
+use crate::{backend::reporter::BackendEvent, frontend::main_view::enums::BackGroundTask};
+use egui::Color32;
 use super::MainScreen;
 
 
+pub const BLUE: Color32   = Color32::from_rgb(40, 150, 255);
+pub const YELLOW: Color32 = Color32::from_rgb(210, 153, 34);
+pub const RED: Color32    = Color32::from_rgb(248, 81, 73);
+
+
+pub enum Log {
+    Error(String),
+    Log(String),
+}
+
+
 pub struct Logger {
-    history: Vec<String>,
-    receiver: tokio::sync::mpsc::Receiver<String>,
+    history: Vec<Log>,
+    progress: Option<f32>,
+    progress_message: Option<String>,
+    receiver: tokio::sync::mpsc::Receiver<BackendEvent>,
 }
 
 impl Logger {
-    pub fn new(receiver: tokio::sync::mpsc::Receiver<String>) -> Self {
+    pub fn new(receiver: tokio::sync::mpsc::Receiver<BackendEvent>) -> Self {
         Logger {
             history: Vec::new(),
+            progress: None,
+            progress_message: None,
             receiver,
         }
     }
-    pub fn log(&mut self, line: &str) {
-        self.history.push(line.to_string())
+    pub fn update_progression(&mut self, progress: f32, message: String) {
+        self.progress = Some(progress);
+        self.progress_message = Some(message);
+    }
+    pub fn start(&mut self) {
+        self.progress = Some(0.0);
+    }
+    pub fn finish(&mut self) {
+        self.progress = None;
+        self.progress_message = None;
+    }
+    pub fn log(&mut self, log: Log) {
+        self.history.push(log)
     }
     pub fn pump_events(&mut self) {
         while let Ok(event) = self.receiver.try_recv() {
-            self.log(&event);
+            match event {
+                BackendEvent::Error(e) => {
+                     self.log(Log::Error(e));
+                },
+                BackendEvent::Log(l) => {
+                    self.log(Log::Log(l));
+                },
+                BackendEvent::Progress{progress, message} => {
+                    self.progress = Some(progress);
+                    self.progress_message = Some(message);
+                },
+                BackendEvent::Finished => {
+                    self.progress = None;
+                    self.progress_message = None;
+                },
+                BackendEvent::Started => {
+                    self.progress = Some(0.0);
+                }
+            }
         }
     }
 }
@@ -36,7 +82,24 @@ impl MainScreen {
             .drag_to_open(true)
             .show(ui, |ui| {
                 ui.take_available_space();
-                ui.label("Logs");
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label("Logs");
+
+                    if let Some(progress) = logger.progress {
+                        let mut pbar = egui::ProgressBar::new(progress)
+                        .desired_width(ui.available_width())
+                        .fill(BLUE);
+                        
+                        if let Some(msg) = &logger.progress_message {
+                            pbar = pbar.text(egui::RichText::new(msg));
+                        }
+                        ui.add(
+                            pbar
+                        );
+                    }
+                    
+                });
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(10.0);
@@ -46,7 +109,20 @@ impl MainScreen {
                         ui.take_available_width();
                         for row in row_range {
                             let line = &logger.history[row];
-                            ui.label(line);
+                            match line {
+                                Log::Error(e) => {
+                                    ui.label(
+                                        egui::RichText::new(e)
+                                        .color(YELLOW)
+                                    );
+                                },
+                                Log::Log(l) => {
+                                    ui.label(
+                                        egui::RichText::new(l)
+                                            .color(BLUE)
+                                    );
+                                }
+                            }
                         }
                     });
             });

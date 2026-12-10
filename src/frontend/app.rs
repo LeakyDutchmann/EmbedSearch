@@ -1,6 +1,7 @@
 use eframe::egui;
 
 use crate::backend::protocol::BackEnd;
+use crate::backend::reporter::BackendEvent;
 use crate::frontend;
 use frontend::auth::AuthFlow;
 use frontend::main_view::{MainScreen, types::{UiChat, UiTopic}};
@@ -27,7 +28,7 @@ pub enum Screen {
 pub struct App {
     screen: Screen,
     backend: BackEnd,
-    rx: Option<tokio::sync::mpsc::Receiver<String>>,
+    rx: Option<tokio::sync::mpsc::Receiver<BackendEvent>>,
 }
 
 impl App {
@@ -36,7 +37,7 @@ impl App {
         // Restore app state using cc.storage (requires the "persistence" feature).
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
         // for e.g. egui::PaintCallback.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1024);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<BackendEvent>(1024);
         let backend = BackEnd::initialize(tx);
         let screen = Screen::Auth(AuthFlow::init());
             

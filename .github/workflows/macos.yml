@@ -29,10 +29,10 @@ jobs:
           TARGET_DIR=$(cargo metadata --format-version 1 --no-deps \
             | python3 -c "import sys,json; print(json.load(sys.stdin)['target_directory'])")
           echo "Target dir: $TARGET_DIR"
-          BIN=$(find "$TARGET_DIR" -type f -path "*/release/embed_search" | head -1)
+          BIN=$(find "$TARGET_DIR" -type f -path "*/release/main" | head -1)
           if [ -z "$BIN" ]; then
-            echo "Binary not found. Contents of target dir:"
-            find "$TARGET_DIR" -maxdepth 3 | head -50
+            echo "Binary not found. Executables in target dir:"
+            find "$TARGET_DIR/release" -maxdepth 1 -type f -perm +111
             exit 1
           fi
           echo "Found binary: $BIN"

@@ -13,7 +13,6 @@ impl MainScreen {
             .resizable(true)
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(30, 30, 30))
                     .corner_radius(10.0)
                     .inner_margin(10.0)
                     .show(ui, |ui| {     

@@ -11,9 +11,7 @@ impl MainScreen {
             .max_size(max_size)
             .show(ui, |ui| {
                 ui.take_available_space();
-                
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(30, 30, 30))
                     .corner_radius(10.0)
                     .inner_margin(10.0)
                     .show(ui, |ui| {

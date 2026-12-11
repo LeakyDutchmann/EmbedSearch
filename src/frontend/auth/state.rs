@@ -1,3 +1,7 @@
+use anyhow::anyhow;
+
+use crate::backend::types::AppSideAuthError;
+
 use super::{AuthFlow, AuthState, BackEnd, InitializeResponse, drive};
 
 impl AuthFlow {
@@ -29,11 +33,35 @@ impl AuthFlow {
             }
             AuthState::SigningIn(p) => { 
                 let code = self.code.as_ref().unwrap().clone();
-                if let Some(res) = drive(p, ||backend.sign_in(code)) {
+                if let Some(res) = drive(p, || backend.sign_in(code)) {
+                    match res {
+                        Ok(()) => {
+                            self.state = AuthState::Authorized(None)
+                        },
+                        Err(AppSideAuthError::PasswordRequired) => {
+                            self.state = AuthState::EnterPassword
+                        }
+                        Err(e) => {
+                            return Err(anyhow::anyhow!(e));
+                        }
+                    }
+                    
+                }
+                return Ok(None);
+            },
+            AuthState::EnterPassword => {
+                return Ok(None);
+            }
+            AuthState::SigningIn2f(p) => {
+                let password = self.password.as_ref().unwrap().clone();
+                
+                if let Some(res) = drive(p, || backend.sign_in_2fa(password)) {
                     res?;
                     self.state = AuthState::Authorized(None)
                 }
+                
                 return Ok(None);
+                
             }
             AuthState::Authorized(p_data) => { 
                 if let Some(init_r) = drive(p_data, || backend.restore_environment()) {

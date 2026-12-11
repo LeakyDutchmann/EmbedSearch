@@ -4,13 +4,13 @@ use crate::backend::{
     embedding::{DbIndexedImage, Embedder, IndexedImage},
     reporter::{BackendEvent, Reporter, fraction}, 
     telegram::TelegramClient,
-    types::{ChatId, DecodedImage, MessageId, TopicId}, 
+    types::{ChatId, DecodedImage, MessageId, TopicId, AppSideAuthError}, 
     utils::{app_root, model_path},
     workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
 };
 
 use anyhow::anyhow;
-use grammers_client::client::LoginToken;
+use grammers_client::{SignInError, client::{LoginToken, PasswordToken}};
 use image::DynamicImage;
 use std::{collections::HashMap, fmt::format};
 use rfd::AsyncFileDialog;
@@ -28,6 +28,7 @@ pub struct SearchEngine {
     database: Database,
     working_chats: HashMap<ChatId, WorkingChat>,
     login_token: Option<LoginToken>,
+    password_token: Option<PasswordToken>,
     reporter: Reporter,
 }
 
@@ -51,6 +52,7 @@ impl SearchEngine {
             working_chats: HashMap::new(),
             database,
             login_token: None,
+            password_token: None,
             reporter: Reporter { tx: logger_tx },
         })
     }
@@ -79,9 +81,26 @@ impl SearchEngine {
         self.login_token = Some(token);
         Ok(())
     }
-    pub async fn sign_in(&mut self, code: &str) -> anyhow::Result<()> {
-        let token = &self.login_token.take().ok_or(anyhow::anyhow!("No login token found"))?;
-        self.telegram_client.sign_in(code, token).await?;
+    pub async fn sign_in(&mut self, code: &str) -> anyhow::Result<(), AppSideAuthError> {
+        let token = &self.login_token.take().ok_or(AppSideAuthError::Other("No login token found".to_string()))?;
+        let _user = match self.telegram_client.sign_in(code, token).await {
+            Ok(user) => user,
+            Err(SignInError::PasswordRequired(token)) => {
+                self.password_token = Some(token);
+                return Err(AppSideAuthError::PasswordRequired);
+            },
+            Err(SignInError::SignUpRequired) => {
+                return Err(AppSideAuthError::SignInRequired);
+            },
+            Err(e) => {
+                return Err(AppSideAuthError::Other(e.to_string()));
+            }
+        };
+        Ok(())
+    }
+    pub async fn sign_in_2fa(&mut self, password: &str) -> anyhow::Result<()> {
+        let token = self.password_token.take().ok_or(anyhow!("No password token found"))?;
+        let user = self.telegram_client.sign_in_2fa(password, token).await;
         Ok(())
     }
     pub async fn is_authorized(&self) -> anyhow::Result<bool> {

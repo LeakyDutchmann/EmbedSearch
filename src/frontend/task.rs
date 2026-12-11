@@ -1,6 +1,6 @@
 use crate::backend::protocol::Pending;
 
-pub fn drive<T>(slot: &mut Option<Pending<T>>, action: impl FnOnce() -> anyhow::Result<Pending<T>> ) -> Option<anyhow::Result<T>> {
+pub fn drive<T, E: std::fmt::Display>(slot: &mut Option<Pending<T, E>>, action: impl FnOnce() -> anyhow::Result<Pending<T, E>> ) -> Option<anyhow::Result<T, E>> {
     match slot {
         None => {
             if let Ok(p) = action() {

@@ -41,3 +41,29 @@ pub struct DecodedImage {
     pub height: u32,
     pub rgba: Vec<u8>,
 }
+
+
+#[derive(Debug)]
+pub enum AppSideAuthError {
+    PasswordRequired,
+    SignInRequired,
+    Other(String),
+}
+
+impl std::fmt::Display for AppSideAuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        let line = match self {
+            AppSideAuthError::Other(e) => {
+                format!("Other app-side authentication error: {}", e)
+            },
+            AppSideAuthError::PasswordRequired => {
+                format!("Password required for 2fa authentication")
+            },
+            AppSideAuthError::SignInRequired => {
+                format!("Not signed up. Signing up is required for authentication")
+            },
+        };
+        write!(f, "{}", line)?;
+        Ok(())
+    }
+}

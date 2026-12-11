@@ -1,5 +1,5 @@
 use super::{AuthFlow, AuthState};
-use crate::frontend::widgets::show_centered;
+use crate::frontend::{auth::AuthState::EnterPassword, widgets::show_centered};
 use egui::Color32;
 
 
@@ -26,6 +26,19 @@ impl AuthFlow {
                 &mut self.draw_enter_code(ui);
             }
             AuthState::SigningIn(_) => {
+                show_centered(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let line = format!("Signing in...");
+                        ui.label(line);
+                        ui.add_space(10.0);
+                        ui.spinner();
+                    });
+                });
+            }
+            AuthState::EnterPassword => {
+                &mut self.draw_enter_password(ui);
+            }
+            AuthState::SigningIn2f(_) => {
                 show_centered(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         let line = format!("Signing in...");
@@ -108,6 +121,24 @@ impl AuthFlow {
                 }
                 if ui.button("Cancel").clicked() {
                     self.state = AuthState::EnterPhone
+                }
+            });
+        });
+    }
+    fn draw_enter_password(&mut self, ui: &mut egui::Ui) {
+        show_centered(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label("Paste you PASSWORD to proceed the authorization");
+                ui.add_space(10.0);
+                ui.add_sized(
+                    [300.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.input).password(true),
+                );
+                if ui.button("Submit").clicked() {
+                    let pass = self.input.trim().to_string();
+                    self.input.clear();
+                    self.password = Some(pass);
+                    self.state = AuthState::SigningIn2f(None)
                 }
             });
         });

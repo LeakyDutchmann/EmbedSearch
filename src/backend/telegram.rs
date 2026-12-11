@@ -1,14 +1,15 @@
 
 use anyhow::anyhow;
 use crate::backend::{self, reporter::BackendEvent, workingchat::{ChatContents, Topic}};
-use grammers_client::{Client, media::Media};
+use grammers_client::{Client, client::PasswordToken, media::Media};
 use grammers_session::storages::SqliteSession;
 use grammers_mtsender::SenderPool;
 use image::DynamicImage;
 use std::path::Path;
 use std::sync::Arc;
 use grammers_client::client::LoginToken;
-use grammers_client::peer::Peer;
+use grammers_client::peer::{Peer, User};
+use grammers_client::SignInError;
 use tl::types::Channel;
 use tl::enums::Chat as TlChat;
 use grammers_session::types::PeerRef;
@@ -53,8 +54,12 @@ impl TelegramClient {
         let token = self.client.request_login_code(&phone, &api_hash).await?;
         Ok(token)
     }
-    pub async fn sign_in(&self, code: &str, token: &LoginToken) -> anyhow::Result<()> {
-        let _user = self.client.sign_in(token, code).await?;
+    pub async fn sign_in(&self, code: &str, token: &LoginToken) -> anyhow::Result<User, SignInError> {
+        let user = self.client.sign_in(token, code).await?;
+        Ok(user)
+    }
+    pub async fn sign_in_2fa(&self, password: &str, token: PasswordToken) -> anyhow::Result<()> {
+        let user = self.client.check_password(token, password).await?;
         Ok(())
     }
     pub async fn is_authorized(&self) -> anyhow::Result<bool> {

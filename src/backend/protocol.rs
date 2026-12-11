@@ -11,7 +11,7 @@ use crate::backend::reporter::BackendEvent;
 use crate::frontend::main_view::selection::SearchSource;
 use crate::frontend::main_view::types::LoadedImage;
 use crate::frontend::main_view::upload::UploadedImage;
-use backend::types::{ChatId, TopicId, DecodedImage, MessageId};
+use backend::types::{ChatId, TopicId, DecodedImage, MessageId, AppSideAuthError};
 use backend::workingchat::{Chat, Topic};
 use tokio::sync::oneshot;
 
@@ -47,6 +47,10 @@ pub enum Request {
     },
     SignIn{
         code: String,
+        feedback: oneshot::Sender::<anyhow::Result<(), AppSideAuthError>>,
+    },
+    SignIn2FA {
+        password: String,
         feedback: oneshot::Sender::<anyhow::Result<()>>,
     },
     IsAuthorized {
@@ -73,18 +77,18 @@ pub enum Request {
 }
 
 #[derive(Debug)]
-pub struct Pending<T> {
-    receiver: oneshot::Receiver<anyhow::Result<T>>,
+pub struct Pending<T, E = anyhow::Error> {
+    receiver: oneshot::Receiver<anyhow::Result<T, E>>,
 }
 
-impl<T> Pending<T> {
-    pub fn try_take(&mut self) -> Option<anyhow::Result<T>> {
+impl<T, E: std::fmt::Display> Pending<T, E> {
+    pub fn try_take(&mut self) -> Option<anyhow::Result<T, E>> {
         if let Ok(val) = self.receiver.try_recv() {
             match val {
                 Ok(v) => return Some(Ok(v)),
                 Err(e) => {
-                    println!("Backend operation failed: {e}");
-                    return Some(Err(anyhow!("Backend operation failed: {e}")));
+                    println!("Backend operation failed: {}", e);
+                    return Some(Err(e));
                 }
             }
         }
@@ -115,6 +119,10 @@ impl BackEnd {
                         let res = engine.sign_in(&code).await;
                         feedback.send(res);
                     },
+                    Request::SignIn2FA { password, feedback } => {
+                        let res = engine.sign_in_2fa(&password).await;
+                        feedback.send(res);
+                    }   
                     Request::IsAuthorized{feedback} => {
                         let res = engine.is_authorized().await;
                         feedback.send(res);
@@ -332,9 +340,14 @@ impl BackEnd {
         self.sender.try_send(Request::ReqLoginCode { phone, feedback: rp_tx})?;
         Ok(Pending{receiver: rx})
     }
-    pub fn sign_in(&self, code: String) -> anyhow::Result<Pending<()>> {
+    pub fn sign_in(&self, code: String) -> anyhow::Result<Pending<(), AppSideAuthError>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::SignIn { code, feedback: rp_tx })?;
+        Ok(Pending{receiver: rx})
+    }
+    pub fn sign_in_2fa(&self, password: String) -> anyhow::Result<Pending<()>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::SignIn2FA { password, feedback: rp_tx })?;
         Ok(Pending{receiver: rx})
     }
     pub fn get_app_data(&self) -> anyhow::Result<Pending<InitializeResponse>> {

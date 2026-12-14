@@ -29,6 +29,7 @@ use logger::Logger;
 use cache::AppCache;
 use std::collections::HashMap;
 use std::fmt::format;
+use egui::ColorImage;
 
 
 
@@ -39,6 +40,7 @@ pub struct MainScreen {
     task: BackGroundTask,
     input: String,
     logger: Logger,
+    outgoing_copy: Option<ColorImage>,
     uploaded_image: Option<UploadedImage>,
     search_results: Option<Vec<SearchResult>>,
     cache: AppCache,
@@ -54,6 +56,7 @@ impl MainScreen {
             task: BackGroundTask::None,
             input: String::new(),
             uploaded_image: None,
+            outgoing_copy: None,
             search_results: None,
             logger: Logger::new(receiver),
             cache: AppCache::init()
@@ -154,6 +157,7 @@ impl MainScreen {
                 
                 if let Some(res) = drive(p, || backend.get_images(images.clone())) {
                     let vec = res?;
+                    let now = tokio::time::Instant::now();
                     self.cache.images.clear();
                     let mut similarities: HashMap<_, _> = images.iter().map(|r| ((r.chat_id.clone(), r.msg_id.clone()), types::Similarity(r.similarity)))
                         .collect();
@@ -161,15 +165,16 @@ impl MainScreen {
                         let id = String::from("Img") + &img.chat_id.id.to_string() + &img.msg_id.id.to_string();
                         let texture = ctx.load_texture(
                             id,
-                            img.img,
+                            img.img.clone(),
                             egui::TextureOptions::default()
                         );
 
                         if let Some(similarity) = similarities.remove(&(img.chat_id.clone(), img.msg_id.clone())) {
-                            self.cache.images.insert((img.chat_id, img.msg_id), (texture, similarity));
+                            self.cache.images.insert((img.chat_id, img.msg_id), (texture, similarity, img.img));
                         }
                         
                     }
+                    println!("Processed in {:?}", now.elapsed());
                     self.task = BackGroundTask::None;
                 }
             },
@@ -190,14 +195,71 @@ impl MainScreen {
                    
                     self.task = BackGroundTask::None;
                 }
+            },
+            BackGroundTask::CopyOutgoingImage(p) => {
+                if self.outgoing_copy.is_some() {
+                    let img = self.outgoing_copy.as_ref().unwrap();
+                    if let Some(res) = drive(p, || backend.copy_outgoing(img.clone())) {
+                        res?;
+                        self.outgoing_copy = None;
+                        self.task = BackGroundTask::None;
+                    }
+                } else {
+                    self.task = BackGroundTask::None;
+                }
+                
             }
             BackGroundTask::None => {
                 if !self.app_data.request_counts.is_empty() {
                     self.task = BackGroundTask::FetchingCounters(None);
                 }
+
+                if self.outgoing_copy.is_some() {
+                    self.task = BackGroundTask::CopyOutgoingImage(None);
+                    // ctx.copy_image(outgoing);
+                }
             }
         }
 
+        let pasted_img = ctx.input(|i| {
+            i.events.iter().find_map(|event| {
+                match event {
+                    egui::Event::PasteImage(img) => {
+                        Some(img.clone())
+                    },
+                    _ => {
+                        None
+                    }
+                }
+            }) 
+        });
+        
+        if let Some(img) = pasted_img {
+            let texture = ctx.load_texture("Uploaded", img.clone(), egui::TextureOptions::default());
+            
+            let uploaded = UploadedImage {
+                handle: texture,
+                width: img.width() as u32,
+                height: img.height() as u32,
+                raw: img.as_raw().to_vec(),
+            };
+
+            self.uploaded_image = Some(uploaded)
+        }
+
+        
+        
+        // ctx.output(|o| {
+        //     for command in &o.commands {
+        //         match command {
+        //             egui::OutputCommand::CopyImage(img) => {
+        //                 println!("Copy into clipboard")                    },
+        //             _ => {
+                        
+        //             }
+        //         }
+        //     }
+        // });
         
         Ok(())
     }

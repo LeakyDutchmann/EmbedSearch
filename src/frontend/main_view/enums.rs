@@ -12,6 +12,7 @@ pub enum BackGroundTask {
     SearchingImage(Option<Pending<Vec<SearchResult>>>),
     FetchingImages(Option<Pending<Vec<LoadedImage>>>),
     FetchingCounters(Option<Pending<Vec<Counter>>>),
+    CopyOutgoingImage(Option<Pending<()>>),
     None,
 }
 
@@ -41,6 +42,9 @@ impl std::fmt::Debug for BackGroundTask {
             },
             BackGroundTask::UploadingImage(_) => {
                 "Uploading"
+            },
+            BackGroundTask::CopyOutgoingImage(_) => {
+                "Copying"
             }
             BackGroundTask::None => {
                 "None"

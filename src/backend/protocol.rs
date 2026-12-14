@@ -73,6 +73,7 @@ pub enum Request {
     SearchImage{feedback: oneshot::Sender<anyhow::Result<Vec<SearchResult>>>, source: SearchSource, img: UploadedImage},
     GetImages{feedback: oneshot::Sender<anyhow::Result<Vec<LoadedImage>>>, images: Vec<SearchResult>},
     FetchCounters{feedback: oneshot::Sender<anyhow::Result<Vec<Counter>>>, source: Vec<ChatId> },
+    CopyOutgoingImage{feedback: oneshot::Sender<anyhow::Result<()>>, source: egui::ColorImage},
     
 }
 
@@ -317,6 +318,24 @@ impl BackEnd {
                         }.await;
                         feedback.send(result);
                         
+                    },
+                    Request::CopyOutgoingImage { feedback, source } => {
+                        let result = async {
+                            let mut clipboard = arboard::Clipboard::new()?;
+                            let bytes = source.as_raw();
+                            
+                            let data = arboard::ImageData {
+                                bytes: std::borrow::Cow::from(bytes),
+                                width: source.width(),
+                                height: source.height(),
+                            };
+                            
+                            clipboard.set_image(data)?;
+                            println!("Inserted");
+                            Ok(())
+                        }.await;
+                        
+                        feedback.send(result);
                     }
                     _ => {
                         
@@ -394,6 +413,11 @@ impl BackEnd {
     pub fn fetch_counters(&self, source: Vec<ChatId>) -> anyhow::Result<Pending<Vec<Counter>>> {
         let (rp_tx, rx) = oneshot::channel();
         self.sender.try_send(Request::FetchCounters { feedback: rp_tx, source })?;
+        Ok(Pending {receiver: rx })
+    }
+    pub fn copy_outgoing(&self, img: egui::ColorImage) -> anyhow::Result<Pending<()>> {
+        let (rp_tx, rx) = oneshot::channel();
+        self.sender.try_send(Request::CopyOutgoingImage { feedback: rp_tx, source: img})?;
         Ok(Pending {receiver: rx })
     }
  }

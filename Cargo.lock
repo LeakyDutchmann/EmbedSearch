@@ -1453,6 +1453,7 @@ name = "embed_search"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "bytemuck",
  "dotenvy",
  "eframe",

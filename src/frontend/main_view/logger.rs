@@ -9,8 +9,8 @@ pub const RED: Color32    = Color32::from_rgb(248, 81, 73);
 
 
 pub enum Log {
-    Error(String),
-    Log(String),
+    Error{err: String, new: bool},
+    Log{log: String, new: bool},
 }
 
 
@@ -48,10 +48,10 @@ impl Logger {
         while let Ok(event) = self.receiver.try_recv() {
             match event {
                 BackendEvent::Error(e) => {
-                     self.log(Log::Error(e));
+                     self.log(Log::Error{err: e, new: true});
                 },
                 BackendEvent::Log(l) => {
-                    self.log(Log::Log(l));
+                    self.log(Log::Log{log: l, new: true});
                 },
                 BackendEvent::Progress{progress, message} => {
                     self.progress = Some(progress);
@@ -108,21 +108,35 @@ impl MainScreen {
                     .show_rows(ui, 20.0, total_rows, |ui, row_range| {
                         ui.take_available_width();
                         for row in row_range {
-                            let line = &logger.history[row];
-                            match line {
-                                Log::Error(e) => {
+                            let line = &mut logger.history[row];
+                            let mut newly_added = false;
+                            let response = match line {
+                                Log::Error{err, new} => {
+                                    if *new {
+                                        newly_added = true;
+                                        *new = false;
+                                    }
                                     ui.label(
-                                        egui::RichText::new(e)
+                                        egui::RichText::new(err.clone())
                                         .color(YELLOW)
-                                    );
+                                    )
+                                    
                                 },
-                                Log::Log(l) => {
+                                Log::Log{log, new} => {
+                                    if *new {
+                                        newly_added = true;
+                                        *new = false;
+                                    }
                                     ui.label(
-                                        egui::RichText::new(l)
+                                        egui::RichText::new(log.clone())
                                             .color(BLUE)
-                                    );
+                                    )
                                 }
+                            };
+                            if newly_added {
+                                response.scroll_to_me(Some(egui::Align::TOP));
                             }
+                            
                         }
                     });
             });

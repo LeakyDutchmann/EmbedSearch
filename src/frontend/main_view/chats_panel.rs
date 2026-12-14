@@ -52,6 +52,14 @@ fn draw_chats_list(ui: &mut egui::Ui, task: &mut BackGroundTask, app_data: &AppD
                             ui.spinner();
                         });
                 },
+                BackGroundTask::UpdatingChats(_) => {
+                    egui::Frame::new()
+                        .show(ui, |ui| {
+                            ui.label("Updating chats...");
+                            ui.add_space(10.0);
+                            ui.spinner();
+                        });
+                }
                 _ => {
                     let rows = app_data.indexed_chats.len();
                     let row_height = CHAT_ROW_HEIGHT;

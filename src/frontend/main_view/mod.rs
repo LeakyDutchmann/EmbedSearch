@@ -125,9 +125,9 @@ impl MainScreen {
                         }
                     }
                     let line = format!("Got {} results", vec.len());
-                    self.log(Log::Log(line));
+                    self.log(Log::Log{log: line, new: true});
                     let line = format!("Highest similarity: {}", best);
-                    self.log(Log::Log(line));
+                    self.log(Log::Log{log: line, new: true});
                     self.search_results = Some(vec);
                     self.task = BackGroundTask::FetchingImages(None);
                 }
@@ -211,7 +211,7 @@ impl MainScreen {
             Err(e) => {
                 println!("Error ocured: {}", e);
                 self.task = BackGroundTask::None;
-                self.log(Log::Error(e.to_string()));
+                self.log(Log::Error{err: e.to_string(), new: true});
             }
         }
     }

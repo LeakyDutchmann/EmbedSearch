@@ -17,6 +17,7 @@ impl UiChat {
                 for topic in t {
                     t_vec.push(UiTopic {
                         id: topic.id,
+                        all_images: topic.all_images,
                         name: topic.name
                     });
                 }
@@ -46,12 +47,22 @@ pub struct LoadedImage {
 }
 
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+#[derive(Debug, Eq, Hash, Clone)]
 pub struct UiTopic {
     pub name: String,
+    pub all_images: Option<i32>,
     pub id: TopicId
 }
 
+impl PartialEq for UiTopic {
+    fn eq(&self, other: &Self) -> bool {
+        if self.id == other.id {
+            true
+        } else {
+            false
+        }
+    }
+}
 
 pub enum UiRow<'a> {
     Chat(&'a UiChat),

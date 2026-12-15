@@ -1,12 +1,5 @@
 use crate::backend::{
-    self, 
-    database::Database,
-    embedding::{DbIndexedImage, Embedder, IndexedImage},
-    reporter::{BackendEvent, Reporter, fraction}, 
-    telegram::TelegramClient,
-    types::{ChatId, DecodedImage, MessageId, TopicId, AppSideAuthError}, 
-    utils::{app_root, model_path},
-    workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
+    self, database::Database, embedding::{DbIndexedImage, Embedder, IndexedImage}, reporter::{BackendEvent, Reporter, fraction}, telegram::TelegramClient, types::{AppSideAuthError, ChatId, CounterType, DecodedImage, MessageId, TopicId}, utils::{app_root, model_path}, workingchat::{Chat, ChatContents, Topic, WorkingChat, WorkingTopic},
 };
 
 use anyhow::anyhow;
@@ -347,7 +340,7 @@ impl SearchEngine {
         
         Ok(decoded)
     }
-    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<i32> {
+    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<CounterType> {
         self.telegram_client.photo_count(id).await
     }
 }

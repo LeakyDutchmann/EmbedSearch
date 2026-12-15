@@ -68,7 +68,7 @@ fn draw_chats_list(ui: &mut egui::Ui, task: &mut BackGroundTask, app_data: &AppD
                         height: row_height,
                         count: rows,
                     };
-                    let chats = &app_data.indexed_chats.iter().map(|c| c.clone()).collect::<Vec<UiChat>>();
+                    let chats = &app_data.indexed_chats.iter().map(|c| c.1.clone()).collect::<Vec<UiChat>>();
                     
                     egui::ScrollArea::vertical()
                         .show_rows(ui, row.height, row.count, |ui, row_range| {

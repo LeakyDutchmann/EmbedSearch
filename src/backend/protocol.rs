@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use backend::search::{SearchEngine, SearchResult};
 use crate::backend;
 use crate::backend::reporter::BackendEvent;
+use crate::backend::types::CounterType;
 use crate::frontend::main_view::selection::SearchSource;
 use crate::frontend::main_view::types::LoadedImage;
 use crate::frontend::main_view::upload::UploadedImage;
@@ -26,7 +27,7 @@ pub struct ChatInfo {
 
 pub struct Counter {
     pub id: ChatId,
-    pub all_images: usize,
+    pub counter: CounterType,
 }
 
 pub struct InitializeResponse {
@@ -311,8 +312,9 @@ impl BackEnd {
                         let result = async {
                             let mut counters = Vec::new();
                             for id in source {
-                                let count = engine.photo_count(id.clone()).await?;
-                                counters.push(Counter {id, all_images: count as usize});
+                                let counter = engine.photo_count(id.clone()).await?;
+                                
+                                counters.push(Counter {id, counter});
                             }
                             Ok(counters)
                         }.await;

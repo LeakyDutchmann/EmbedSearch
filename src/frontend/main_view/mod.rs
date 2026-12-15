@@ -11,7 +11,7 @@ pub mod logger;
 pub mod search_modal;
 
 use crate::backend::reporter::{BackendEvent, fraction};
-use crate::backend::types::{ChatId, TopicId, MessageId};
+use crate::backend::types::{ChatId, TopicId, MessageId, CounterType};
 use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
 use crate::backend::search::SearchResult;
 use crate::frontend::main_view::logger::Log;
@@ -188,7 +188,23 @@ impl MainScreen {
                     for counter in vec {
                         for chat in &mut self.app_data.available_chats {
                             if chat.id == counter.id {
-                                chat.all_images = Some(counter.all_images);
+                                match &counter.counter {
+                                    CounterType::Single(count) => {
+                                        chat.all_images = Some(*count as usize);
+                                    },
+                                    CounterType::Many(counts) => {
+                                        if let Some(topics) = &mut chat.topics {
+                                            for t in topics {
+                                                for (t_id, c) in counts {
+                                                    if t_id == &t.id {
+                                                        t.all_images = Some(*c)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                
                             }
                         }
                     }

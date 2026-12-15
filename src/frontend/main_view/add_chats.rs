@@ -114,11 +114,13 @@ fn draw_adder_scrollarea(
                             ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let mut topics_present = false;
                                         
                                         if let Some(topics) = &chat.topics {
+                                            topics_present = true;
                                             ui.menu_button("Show topics", |ui| {
                                                 ui.set_min_width(220.0);
-                                                draw_topics_scrollarea(ui, topics, chat, selection);
+                                                draw_topics_scrollarea(ui, topics, chat, selection, &app_data);
                                             });
                                         } else {
                                             if selected {
@@ -135,6 +137,7 @@ fn draw_adder_scrollarea(
                                                 }
                                             }
                                         }
+                                        
                                         ui.add_space(10.0);
                                         if let Some(count) = chat.all_images {
                                             ui.label(count.to_string());
@@ -143,7 +146,10 @@ fn draw_adder_scrollarea(
                                             if !app_data.request_counts.contains(&chat.id) {
                                                 app_data.request_counts.push(chat.id.clone());
                                             }
-                                            ui.spinner();
+                                            if !topics_present {
+                                                ui.spinner();
+                                            }
+                                            
                                         }
                                         
                                         
@@ -164,14 +170,24 @@ fn draw_topics_scrollarea(
     topics: &Vec<UiTopic>,
     chat: &UiChat,
     selection: &mut Selection,
+    data: &AppData,
 ) {
     egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
         for topic in topics {
             ui.horizontal( |ui| {
                 ui.label(&topic.name);
-                let on = selection.is_topic_selected(&chat.id, &topic.id);
-                if ui.button(if on {"Cancel"} else {"Select"}).clicked() {
-                    selection.toggle_topic(&chat.id, topic);
+                if data.is_topic_indexed(chat, topic) {
+                     ui.label("Indexed");
+                } else {
+                    let on = selection.is_topic_selected(&chat.id, &topic.id);
+                    if ui.button(if on {"Cancel"} else {"Select"}).clicked() {
+                        selection.toggle_topic(&chat.id, topic);
+                    }
+                }
+                
+                if let Some(imgs) = topic.all_images {
+                    let line = format!("All images: {}", imgs);
+                    ui.label(&line);
                 }
             }); 
         }

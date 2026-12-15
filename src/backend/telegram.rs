@@ -1,8 +1,13 @@
 
 use anyhow::anyhow;
-use crate::backend::{self, reporter::BackendEvent, workingchat::{ChatContents, Topic}};
+use crate::backend::{
+    self, 
+    reporter::BackendEvent,
+    workingchat::{ChatContents, Topic},
+    types::CounterType,
+};
 use grammers_client::{Client, client::PasswordToken, media::Media};
-use grammers_session::storages::SqliteSession;
+use grammers_session::{storages::SqliteSession, types::PeerKind};
 use grammers_mtsender::SenderPool;
 use image::DynamicImage;
 use std::path::Path;
@@ -27,8 +32,11 @@ use backend::reporter::{Reporter, fraction};
 pub struct TelegramClient {
     pub client: Client,
     pub reporter: Reporter,
-    peers: HashMap<ChatId, PeerRef>
+    peers: HashMap<ChatId, (PeerRef, IsForum)>
 }
+
+
+struct IsForum(bool);
 
 
 impl TelegramClient {
@@ -102,10 +110,17 @@ impl TelegramClient {
                     _ => None,
                 }
             };
+            let is_forum = {
+                if let Some(topics) = &topics {
+                    IsForum(true)
+                } else {
+                    IsForum(false)
+                }
+            };
             
             let id = ChatId::from_peer_ref(peer_ref.clone())?;
             
-            self.peers.insert(id.clone(), peer_ref.clone());
+            self.peers.insert(id.clone(), (peer_ref.clone(), is_forum));
             
             chats.push(Chat {
                 chat_id: id,
@@ -131,17 +146,22 @@ impl TelegramClient {
                 q: None,
             }
         ).await?;
-
+        
         match topics {
             tl::enums::messages::ForumTopics::Topics(t) => {
                 let mut f_topics = Vec::new();
                 for topic in t.topics {
                     match topic {
                         tl::enums::ForumTopic::Topic(top) => {
+                            let id = TopicId{ id: top.id as i64};
+                            
                             let t = Topic {
                                 name: top.title,
-                                id: TopicId{ id: top.id as i64}
+                                all_images: None,
+                                id,
                             };
+                            
+                            
                             f_topics.push(t);
                         },
                         _ => {
@@ -756,22 +776,41 @@ impl TelegramClient {
         self.reporter.log(BackendEvent::Log(format!("Missing images: {}", missing))).await;
         Ok(images)
     }
-    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<i32> {
-        let Some(peer_ref) = self.peers.get(&id) else {
-            return Err(anyhow!("Chat not found. Internal error"))
+    pub async fn photo_count(&self, id: ChatId) -> anyhow::Result<CounterType> {
+        let Some((peer_ref, is_forum)) = self.peers.get(&id) else {
+            return Err(anyhow!("Failed to get photos count for chat: CHAT PEER NOT FOUND"))
         };
         
-        let res = self.client
-            .invoke(&tl::functions::messages::GetSearchCounters {
-                peer: peer_ref.into(),          // tl::enums::InputPeer
-                saved_peer_id: None,
-                top_msg_id: None,
-                filters: vec![tl::enums::MessagesFilter::InputMessagesFilterPhotos],
-            })
-            .await?;
-    
-        let tl::enums::messages::SearchCounter::Counter(c) = &res[0];
-        Ok(c.count)
+        if is_forum.0 {
+            let topics = self.get_topics(peer_ref).await?;
+            
+            let mut counters = Vec::new();
+            
+            for topic in topics {
+                let res = self.client
+                    .invoke(&tl::functions::messages::GetSearchCounters {
+                        peer: peer_ref.into(),          // tl::enums::InputPeer
+                        saved_peer_id: None,
+                        top_msg_id: Some(topic.id.id as i32),
+                        filters: vec![tl::enums::MessagesFilter::InputMessagesFilterPhotos],
+                }).await?;
+                let tl::enums::messages::SearchCounter::Counter(c) = &res[0];
+                counters.push((topic.id.clone(), c.count));
+            }
+            
+            Ok(CounterType::Many(counters))
+        } else {
+            let res = self.client
+                .invoke(&tl::functions::messages::GetSearchCounters {
+                    peer: peer_ref.into(),          // tl::enums::InputPeer
+                    saved_peer_id: None,
+                    top_msg_id: None,
+                    filters: vec![tl::enums::MessagesFilter::InputMessagesFilterPhotos],
+            }).await?;
+            let tl::enums::messages::SearchCounter::Counter(c) = &res[0];
+            Ok(CounterType::Single(c.count))
+        }
     }
 }
+
 

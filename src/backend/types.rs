@@ -67,3 +67,9 @@ impl std::fmt::Display for AppSideAuthError {
         Ok(())
     }
 }
+
+
+pub enum CounterType {
+    Single(i32),
+    Many(Vec<(TopicId, i32)>),
+}

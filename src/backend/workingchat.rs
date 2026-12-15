@@ -19,6 +19,7 @@ pub struct Chat {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Topic {
     pub name: String,
+    pub all_images: Option<i32>,
     pub id: TopicId,
 }
 
@@ -26,6 +27,7 @@ impl Topic {
     pub fn from_key_val(k: &TopicId, val: &WorkingTopic) -> Self {
         Topic {
             id: k.clone(),
+            all_images: None,
             name: val.name.clone(),
         }
     }

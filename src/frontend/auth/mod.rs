@@ -1,7 +1,7 @@
 pub mod state;
 pub mod view;
 
-use crate::backend::{protocol::{BackEnd, InitializeResponse, Pending}, types::AppSideAuthError};
+use crate::backend::{protocol::{BackEnd, types::{InitializeResponse, Pending}}, types::AppSideAuthError};
 use super::task::drive;
 
 enum AuthState {

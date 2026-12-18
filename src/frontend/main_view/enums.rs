@@ -1,7 +1,7 @@
 use super::{Pending, InitializeResponse, types::{UiChat, LoadedImage}};
 
 use crate::backend::{search::SearchResult, types::DecodedImage};
-use crate::backend::protocol::{Counter};
+use crate::backend::protocol::types::Counter;
 
 pub enum BackGroundTask {
     AddingChats(Option<Pending<()>>),

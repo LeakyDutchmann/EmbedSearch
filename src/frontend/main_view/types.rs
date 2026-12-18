@@ -1,5 +1,5 @@
 use crate::backend::types::{ChatId, TopicId, MessageId};
-use crate::backend::protocol::ChatInfo;
+use crate::backend::protocol::types::ChatInfo;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub struct UiChat {

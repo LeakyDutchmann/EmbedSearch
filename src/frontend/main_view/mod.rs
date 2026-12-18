@@ -12,7 +12,7 @@ pub mod search_modal;
 
 use crate::backend::reporter::{BackendEvent, fraction};
 use crate::backend::types::{ChatId, TopicId, MessageId, CounterType};
-use crate::backend::protocol::{Pending, InitializeResponse, BackEnd};
+use crate::backend::protocol::{BackEnd, types::{Pending, InitializeResponse}};
 use crate::backend::search::SearchResult;
 use crate::frontend::main_view::logger::Log;
 use crate::frontend::main_view::selection::SearchSource;

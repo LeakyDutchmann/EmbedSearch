@@ -1,7 +1,6 @@
-use crate::{backend::reporter::BackendEvent, frontend::main_view::enums::BackGroundTask};
+use crate::backend::reporter::BackendEvent;
 use egui::Color32;
 use super::MainScreen;
-
 
 pub const BLUE: Color32   = Color32::from_rgb(40, 150, 255);
 pub const YELLOW: Color32 = Color32::from_rgb(210, 153, 34);

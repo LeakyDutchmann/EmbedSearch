@@ -1,7 +1,7 @@
 use crate::frontend::main_view::selection::SearchSource;
 
 use super::MainScreen;
-use super::types::{UiChat, UiTopic};
+use super::types::UiChat;
 use super::UiModal;
 use super::BackGroundTask;
 
@@ -50,7 +50,7 @@ impl MainScreen {
         
                                     let resp = ui.interact(
                                         inner.response.rect,
-                                        ui.id().with(&topic.id),
+                                        ui.scope_id().with(&topic.id),
                                         egui::Sense::CLICK,
                                     );
                                     

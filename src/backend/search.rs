@@ -5,7 +5,7 @@ use crate::backend::{
 use anyhow::anyhow;
 use grammers_client::{SignInError, client::{LoginToken, PasswordToken}};
 use image::DynamicImage;
-use std::{collections::HashMap, fmt::format};
+use std::collections::HashMap;
 use rfd::AsyncFileDialog;
 
 #[derive(Clone)]
@@ -93,7 +93,7 @@ impl SearchEngine {
     }
     pub async fn sign_in_2fa(&mut self, password: &str) -> anyhow::Result<()> {
         let token = self.password_token.take().ok_or(anyhow!("No password token found"))?;
-        let user = self.telegram_client.sign_in_2fa(password, token).await;
+        let _user = self.telegram_client.sign_in_2fa(password, token).await;
         Ok(())
     }
     pub async fn is_authorized(&self) -> anyhow::Result<bool> {
@@ -239,7 +239,7 @@ impl SearchEngine {
         match &working_chat.contents {
             ChatContents::Images(indexed_images) => {
                 let mut done = 0;
-                let mut total = indexed_images.len();
+                let total = indexed_images.len();
                 
                 for (msg_id, indexed) in indexed_images {
                     done += 1;

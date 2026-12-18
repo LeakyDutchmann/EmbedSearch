@@ -2,7 +2,6 @@ use grammers_session::types::PeerRef;
 use std::collections::HashMap;
 use crate::backend::embedding::IndexedImage;
 use crate::backend::types::{ChatId, MessageId, TopicId};
-use crate::backend::workingchat::ChatContents::Images;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Chat {

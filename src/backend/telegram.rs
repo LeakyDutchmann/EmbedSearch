@@ -7,7 +7,7 @@ use crate::backend::{
     types::CounterType,
 };
 use grammers_client::{Client, client::PasswordToken, media::Media};
-use grammers_session::{storages::SqliteSession, types::PeerKind};
+use grammers_session::{storages::SqliteSession};
 use grammers_mtsender::SenderPool;
 use image::DynamicImage;
 use std::path::Path;
@@ -15,7 +15,6 @@ use std::sync::Arc;
 use grammers_client::client::LoginToken;
 use grammers_client::peer::{Peer, User};
 use grammers_client::SignInError;
-use tl::types::Channel;
 use tl::enums::Chat as TlChat;
 use grammers_session::types::PeerRef;
 use backend::workingchat::{Chat, WorkingChat};
@@ -24,7 +23,7 @@ use backend::types::{ChatId, PendingImage, MessageId, TopicId};
 
 
 
-use grammers_tl_types::{self as tl, functions::messages};
+use grammers_tl_types::{self as tl};
 use tl::enums::messages::Messages;
 use backend::reporter::{Reporter, fraction};
 
@@ -67,7 +66,7 @@ impl TelegramClient {
         Ok(user)
     }
     pub async fn sign_in_2fa(&self, password: &str, token: PasswordToken) -> anyhow::Result<()> {
-        let user = self.client.check_password(token, password).await?;
+        let _user = self.client.check_password(token, password).await?;
         Ok(())
     }
     pub async fn is_authorized(&self) -> anyhow::Result<bool> {
@@ -111,7 +110,7 @@ impl TelegramClient {
                 }
             };
             let is_forum = {
-                if let Some(topics) = &topics {
+                if let Some(_) = &topics {
                     IsForum(true)
                 } else {
                     IsForum(false)
@@ -361,7 +360,7 @@ impl TelegramClient {
                             }
                         };
 
-                        for (id, opt) in chunk.iter().zip(messages) {
+                        for (_id, opt) in chunk.iter().zip(messages) {
                             done += 1;
                             if done == total || last.elapsed() >= tokio::time::Duration::from_millis(100) {
                                 let progress = fraction(done, total);

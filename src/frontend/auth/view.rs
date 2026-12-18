@@ -1,5 +1,5 @@
 use super::{AuthFlow, AuthState};
-use crate::frontend::{auth::AuthState::EnterPassword, widgets::show_centered};
+use crate::frontend::widgets::show_centered;
 use egui::Color32;
 
 
@@ -16,14 +16,14 @@ impl AuthFlow {
                 });
             }
             AuthState::EnterPhone => { 
-                &mut self.draw_enter_phone(ui);
+                self.draw_enter_phone(ui);
                 
             }
             AuthState::RequestingCode(_) => { 
-                &mut self.draw_requesting_code(ui);
+                self.draw_requesting_code(ui);
             }
             AuthState::EnterCode => { 
-                &mut self.draw_enter_code(ui);
+                self.draw_enter_code(ui);
             }
             AuthState::SigningIn(_) => {
                 show_centered(ui, |ui| {
@@ -36,7 +36,7 @@ impl AuthFlow {
                 });
             }
             AuthState::EnterPassword => {
-                &mut self.draw_enter_password(ui);
+                self.draw_enter_password(ui);
             }
             AuthState::SigningIn2f(_) => {
                 show_centered(ui, |ui| {

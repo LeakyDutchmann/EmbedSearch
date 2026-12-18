@@ -1,4 +1,3 @@
-use anyhow::anyhow;
 
 use crate::backend::types::AppSideAuthError;
 

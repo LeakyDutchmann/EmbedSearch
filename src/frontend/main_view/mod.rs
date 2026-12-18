@@ -10,12 +10,11 @@ pub mod results_panel;
 pub mod logger;
 pub mod search_modal;
 
-use crate::backend::reporter::{BackendEvent, fraction};
+use crate::backend::reporter::BackendEvent;
 use crate::backend::types::{ChatId, TopicId, MessageId, CounterType};
 use crate::backend::protocol::{BackEnd, types::{Pending, InitializeResponse}};
 use crate::backend::search::SearchResult;
 use crate::frontend::main_view::logger::Log;
-use crate::frontend::main_view::selection::SearchSource;
 use super::task::drive;
 use super::widgets::draw_avatar_placeholder;
 
@@ -28,7 +27,6 @@ use upload::UploadedImage;
 use logger::Logger;
 use cache::AppCache;
 use std::collections::HashMap;
-use std::fmt::format;
 use egui::ColorImage;
 
 

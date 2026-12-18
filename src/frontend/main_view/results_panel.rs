@@ -32,7 +32,7 @@ impl MainScreen {
                         }
 
                         let mut sorted: Vec<_> = self.cache.images.iter()
-                            .map(|((c_id, id), (texture, similarity, _))| ((c_id.clone(), id.clone()), (texture.clone(), similarity.clone())))
+                            .map(|((c_id, id), (texture, similarity, _))| ((c_id.clone(), id.clone()), (texture.clone(), similarity)))
                             .collect();
                         sorted.sort_by(|a, b| b.1.1.0.total_cmp(&a.1.1.0));
                         

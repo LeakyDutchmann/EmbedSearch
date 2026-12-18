@@ -4,9 +4,6 @@ use super::Selection;
 use super::{UiModal, BackGroundTask, AppData};
 use super::types::{UiTopic, UiChat, RowData, CHAT_ROW_HEIGHT};
 
-use crate::backend::types::ChatId;
-
-
 impl MainScreen {
     pub fn draw_add_chats(&mut self, ui: &mut egui::Ui) {
         egui::Modal::new(egui::Id::unique("AddChats"))
